@@ -71,6 +71,8 @@ Workers are trusted local Node code, not a third-party sandbox. Finish all appli
 
 Use `useWorkerMutation(contract, 'save')`; the shared layer rejects duplicate pending/unknown submissions and invalidates invocation queries after success. New query observers display cached data immediately while refreshing. Back retains filters/drafts and restores the operator's place while owner data revalidates. Query defaults retain inactive cache for the invocation and disable automatic transport retries.
 
+To inspect a Phoenix tool's input schema before authoring a pack, see [Phoenix tool discovery](docs/phoenix-discovery.md).
+
 ## Navigation and source links
 
 Declare child screens with `defineScreen({params: schema, View})`, group them with `defineScreens`, and pass that registry in the function definition. `useNavigation(screens)` provides typed push, replace and pushSequence. The framework owns Back, a maximum depth of four, retained covered screens, primary scroll/focus restoration, and sibling Previous/Next replacement. Use `data-nav-item` for stable row identity. There is no app-specific back handler or per-sibling draft restoration.
