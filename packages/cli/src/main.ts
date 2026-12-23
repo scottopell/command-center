@@ -25,6 +25,7 @@ const help = `CommandCenter local agent client
   command-center pack remove ID
   command-center pack check|test FOLDER
   command-center pack check-installed
+  command-center phoenix discover [SERVER]
   command-center strag list [--since ISO_DATE] [--function MNEMONIC] [--all]
   command-center strag get ID
   command-center host
@@ -47,7 +48,11 @@ export async function main(args = process.argv.slice(2)) {
   const directory = values['data-dir'];
   const actor: Actor | undefined = values.human ? undefined : {kind:'agent',id:values.actor || process.env.COMMAND_CENTER_AGENT || 'local-cli',name:values['actor-name'] || values.actor || 'Local coding agent'};
   let result: unknown;
-  if(positionals[0].toLowerCase()==='pack'&&['list','show','add','build','apply','remove'].includes(positionals[1])){
+  if(positionals[0].toLowerCase()==='phoenix'){
+    if(positionals[1]!=='discover'||positionals.length>3||positionals[2]==='')throw new AppError('validation','Use phoenix discover [SERVER]');
+    const server=positionals[2];
+    result=await serviceRequest('/management/mcp/discover',server===undefined?undefined:{server},directory);
+  }else if(positionals[0].toLowerCase()==='pack'&&['list','show','add','build','apply','remove'].includes(positionals[1])){
     const action=positionals[1],argument=positionals[2];
     if(positionals.length!==(action==='list'?2:3)||action!=='list'&&!argument)throw new AppError('validation','Specify exactly one folder or pack ID (list takes no arguments)');
     if(action==='apply'&&!/^[a-f0-9]{64}$/.test(values.revision??''))throw new AppError('validation','Use pack apply ID --revision CANDIDATE, using the exact candidate returned by pack build/show');
