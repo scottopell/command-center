@@ -118,3 +118,13 @@ THE SYSTEM SHALL provide an atomic storage boundary for related key reads and wr
 THE SYSTEM SHALL keep storage-engine handles, table definitions, filesystem locations, and other functions' key spaces outside the worker-facing store interface.
 
 **Rationale:** Authors need simple durable application state and safe related updates without coupling their function to a database engine or transport implementation.
+
+---
+
+### REQ-BW-019: Discover input schemas before a function is installed
+
+THE SYSTEM SHALL provide authenticated local `phoenix discover` to list configured author server aliases without contacting the broker. `phoenix discover SERVER` SHALL reject unlisted aliases before broker contact. For a listed alias it SHALL make one bounded metadata request and return the tool names and input JSON Schemas exposed by the broker, their revisions and TypeScript argument hints. Unsupported type expressions and provider result types SHALL use `unknown`.
+
+THE SYSTEM SHALL distinguish an empty tool list from a failed request. Discovery SHALL NOT invoke a tool, install a pack, or change access or configuration.
+
+**Rationale:** Authors can inspect actual tool inputs without installing a pack or maintaining their own copy of a provider catalog.

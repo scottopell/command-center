@@ -24,8 +24,9 @@ As a local coding agent or command-center function, I need a stable application 
 | **REQ-BW-010:** Keep local access local | ✅ Complete | Implemented; code and checks are mapped in the verification record. |
 | **REQ-BW-011:** Keep human and agent workflows consistent | ✅ Complete | Human/agent defaults, validation, CLI journeys and shared persisted records verified. |
 | **REQ-BW-012:** Persist worker data through a small scoped store | ✅ Complete | Real SQLite tests cover namespace isolation, replacement/null, expired handles, rollback and no callback retry. |
+| **REQ-BW-019:** Discover input schemas before a function is installed | ✅ Complete | A disposable broker test verifies scoped metadata and no tool dispatch. |
 
-**Progress:** 12 of 12 complete.
+**Progress:** 13 of 13 complete.
 
 Implementation evidence: [code, tests and measurement scope](../../verification/README.md).
 

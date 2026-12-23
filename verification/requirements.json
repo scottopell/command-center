@@ -586,6 +586,22 @@
       ]
     },
     {
+      "id": "REQ-BW-019",
+      "title": "Discover input schemas before a function is installed",
+      "feature": "function-workers",
+      "code": [
+        "packages/backend/src/mcp-discovery.ts",
+        "packages/backend/src/mcp-wire.ts",
+        "packages/backend/src/mcp-types.ts",
+        "packages/backend/src/server.ts",
+        "packages/cli/src/main.ts"
+      ],
+      "tests": [
+        "tests/phoenix-discover.test.ts",
+        "tests/mcp-types.test.ts"
+      ]
+    },
+    {
       "id": "REQ-DR-001",
       "title": "Choose stable routing groups",
       "feature": "drqs",

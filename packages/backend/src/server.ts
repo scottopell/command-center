@@ -11,6 +11,7 @@ import {stragContract} from '../../contracts/src/diagnostics.ts';
 import { Store } from './store.ts';
 import { publicError,SYSTEM_PACK } from './dispatcher.ts';
 import { dataDirectory, defaultPort } from './config.ts';
+import {discoveryRequest,loadDiscovery} from './mcp-discovery.ts';
 import {WorkerRuntime} from './runtime.ts';
 import {PackManager} from '../../packs/src/manager.ts';
 import {managementActionSchema} from '../../packs/src/control.ts';
@@ -24,6 +25,7 @@ export async function startServer({ directory = dataDirectory(), port = defaultP
   directory?: string; port?: number; resources?:string;
 } = {}) {
   await mkdir(directory, { recursive: true, mode: 0o700 }); await chmod(directory, 0o700);
+  const discovery=await loadDiscovery(directory);
   let token: string;
   try { token = (await readFile(path.join(directory,'token'),'utf8')).trim(); if (!/^[a-f0-9]{64}$/.test(token)) throw new Error('Invalid local credential file'); }
   catch (e: any) { if (e.code !== 'ENOENT') throw e; token = randomBytes(32).toString('hex'); await writeFile(path.join(directory,'token'), token, { mode: 0o600, flag: 'wx' }); }
@@ -55,11 +57,24 @@ export async function startServer({ directory = dataDirectory(), port = defaultP
     if (req.method === 'GET' && req.url === '/health') { send(runtime.available?200:503,{ok:runtime.available,result:{service:'command-center',version:'0.1.0',identity:runtime.identity,admissionOpen:runtime.admissionOpen,activeHandlers:runtime.activeHandlers}}); return; }
     if(req.method==='GET'&&req.url==='/catalog'){try{send(200,{ok:true,result:await packs.catalog()});}catch(error){send(503,{ok:false,error:publicError(error)});}return;}
     if(req.method==='GET'&&req.url==='/management/packs'){send(200,{ok:true,result:packs.list()});return;}
-    if (req.method !== 'POST' || !['/rpc','/management/packs'].includes(req.url??'')) { send(404,{ok:false,error:{code:'not_found',message:'Unknown endpoint'}}); req.resume(); return; }
+    const discovering=req.url==='/management/mcp/discover';
+    if(req.method==='GET'&&discovering){send(200,{ok:true,result:discovery.aliases()});return;}
+    if (req.method !== 'POST' || !['/rpc','/management/packs','/management/mcp/discover'].includes(req.url??'')) { send(404,{ok:false,error:{code:'not_found',message:'Unknown endpoint'}}); req.resume(); return; }
     try {
       const chunks: Buffer[] = []; let bytes = 0;
       for await (const chunk of req) { bytes += chunk.length; if (bytes > 1024*1024) throw new AppError('validation','Request exceeds 1 MiB'); chunks.push(chunk); }
       let raw: unknown; try { raw = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new AppError('validation','Expected a JSON request'); }
+      if(discovering){
+        const request=discoveryRequest.safeParse(raw);
+        if(!request.success)throw new AppError('validation','Specify one configured server alias.');
+        if(res.destroyed)return;
+        const controller=new AbortController();
+        const cancel=()=>controller.abort();
+        res.once('close',cancel);
+        try{send(200,{ok:true,result:await discovery.discover(request.data.server,controller.signal)});}
+        finally{res.off('close',cancel);}
+        return;
+      }
       if(req.url==='/management/packs'){
         const action=managementActionSchema.parse(raw);let result:unknown;
         if(action.action==='add'&&typeof action.source==='string')result=await packs.add(action.source);
