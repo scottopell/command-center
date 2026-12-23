@@ -1,4 +1,5 @@
 import {drqsContract,hostContract} from '../packages/contracts/src/builtins.ts';
+import {AppError} from '../packages/sdk/src/contracts.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
@@ -32,6 +33,19 @@ test('validated read keys deduplicate, stay cached past five minutes, and releas
     s.dispose();assert.equal(s.diagnostics().queryCount,0);
     assert.throws(()=>s.readClient('a').call(drqsContract,'list',{}),/retired/);
   } finally {s.dispose();t.mock.timers.reset();}
+});
+
+test('view query and mutation states retain the worker error code and details',async()=>{
+  const failure=new AppError('reauth_required','Reconnect the data source.',{dispatch:'not_sent'});
+  const s=session(async()=>{throw failure;});
+  const query=new QueryObserver(s.queryClient,s.queryOptions('entry',drqsContract,'groups',{}));
+  const action=s.mutation('entry',drqsContract,'setIdentity');
+  try {
+    assert.equal((await query.refetch()).error,failure);
+    await assert.rejects(action.mutateAsync(identity),error=>error===failure);
+    assert.equal(action.getSnapshot().status,'error');
+    assert.equal(action.getSnapshot().error,failure);
+  } finally {s.dispose();}
 });
 
 // REQ-QL-005: query cancellation consumes AbortSignal and ignores an owner that finishes anyway.

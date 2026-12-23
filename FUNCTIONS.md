@@ -69,6 +69,8 @@ Queries accept only declared reads; mutation handles accept only declared writes
 
 Workers are trusted local Node code, not a third-party sandbox. Finish all application work before the handler promise resolves. Do not perform application-data writes during module or worker initialization, detach background application work, or require automatic data migrations. An unknown mutation outcome is not a rejection; no automatic retry or semantic deduplication is supplied.
 
+For a failure the caller should see, throw `new AppError(code, message, details)` from `@command-center/sdk/worker`. Use a code like `reauth_required`: start with a lowercase ASCII letter, then use lowercase ASCII letters, digits or underscores, up to 64 characters total. The CLI and view receive the code, message, and optional details. Use only small, public JSON values for details; the normal reply limit applies. If details can't be encoded, the caller still gets the code and message. Do not include credentials or raw upstream errors. A failure after a committed local write still reports `outcome_unknown`.
+
 Use `useWorkerMutation(contract, 'save')`; the shared layer rejects duplicate pending/unknown submissions and invalidates invocation queries after success. New query observers display cached data immediately while refreshing. Back retains filters/drafts and restores the operator's place while owner data revalidates. Query defaults retain inactive cache for the invocation and disable automatic transport retries.
 
 To inspect a Phoenix tool's input schema before authoring a pack, see [Phoenix tool discovery](docs/phoenix-discovery.md).
