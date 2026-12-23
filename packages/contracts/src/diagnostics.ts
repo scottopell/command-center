@@ -9,7 +9,7 @@ export const transitionSchema=z.strictObject({
   context:z.record(z.string(),z.union([z.string(),z.number(),z.boolean(),z.null()])),
 });
 export type TransitionRecord=z.infer<typeof transitionSchema>;
-export const diagnosticFilterSchema=z.strictObject({since:z.iso.datetime().optional(),mnemonic:z.string().max(32).optional(),onlyStragglers:z.boolean().default(true),limit:z.number().int().min(1).max(200).default(100)});
+export const diagnosticFilterSchema=z.strictObject({since:z.iso.datetime().optional(),mnemonic:z.string().max(32).optional(),excludeMnemonics:z.array(z.string().max(32)).max(100).optional(),onlyStragglers:z.boolean().default(true),limit:z.number().int().min(1).max(200).default(100)});
 export const diagnosticsListSchema=z.strictObject({items:z.array(transitionSchema).max(200),total:z.number().int(),truncated:z.boolean(),summary:z.strictObject({transitions:z.number().int(),excludedTransitions:z.number().int(),stragglers:z.number().int(),byFunction:z.array(z.strictObject({mnemonic:z.string(),transitions:z.number().int(),stragglers:z.number().int(),maximumMs:z.number()}))})});
 export const stragContract=defineContract('STRAG',{
   list:operation(diagnosticFilterSchema,diagnosticsListSchema),

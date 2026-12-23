@@ -28,4 +28,6 @@ THE SYSTEM SHALL record bounded local transition summaries and richer straggler 
 
 THE SYSTEM SHALL provide STRAG as an ordinary read-only function with time/function filtering, transition detail, and summary counts, using the standard framework and worker contracts. SLO summary counts and per-function maxima SHALL include eligible transitions only; excluded transitions SHALL be counted separately and inspectable without being labeled within budget. Historical records without eligibility SHALL retain their original classification. THE SYSTEM SHALL provide CLI history access as a recovery option. Diagnostic collection SHALL NOT depend on opening STRAG.
 
+STRAG list requests SHALL accept optional case-insensitive function exclusions. Exclusions SHALL apply before result limits and to summary counts and maxima, without removing recorded transitions. A request without exclusions SHALL retain the existing results.
+
 **Rationale:** The framework should serve its own useful management views.

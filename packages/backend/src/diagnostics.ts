@@ -15,8 +15,11 @@ export function diagnosticsReader(directory:string):DiagnosticsReader {
   return Object.freeze({get:read,list:async (raw:Parameters<DiagnosticsReader['list']>[0])=>{
     const input=diagnosticFilterSchema.parse(raw),since=input.since??new Date(Date.now()-7*86400000).toISOString();let names:string[]=[];
     try{names=(await fs.readdir(root)).filter(n=>/^[A-Za-z0-9-]{1,128}\.json$/.test(n)).slice(0,10000);}catch(e:any){if(e.code!=='ENOENT')throw e;}
-    const records:TransitionRecord[]=[];
-    for(let i=0;i<names.length;i+=32){const batch=await Promise.allSettled(names.slice(i,i+32).map(n=>read(n.slice(0,-5))));for(const item of batch)if(item.status==='fulfilled'&&item.value.startedAt>=since&&(!input.mnemonic||item.value.mnemonic===input.mnemonic.toUpperCase()))records.push(item.value);}
+    const records:TransitionRecord[]=[],excluded=new Set((input.excludeMnemonics??[]).map(name=>name.toUpperCase()));
+    for(let i=0;i<names.length;i+=32){const batch=await Promise.allSettled(names.slice(i,i+32).map(n=>read(n.slice(0,-5))));for(const item of batch)if(item.status==='fulfilled'){
+      const record=item.value;
+      if(record.startedAt>=since&&(!input.mnemonic||record.mnemonic===input.mnemonic.toUpperCase())&&!excluded.has(record.mnemonic.toUpperCase()))records.push(record);
+    }}
     records.sort((a,b)=>b.startedAt.localeCompare(a.startedAt));
     const groups=new Map<string,{mnemonic:string;transitions:number;stragglers:number;maximumMs:number}>();
     const eligible=records.filter(r=>r.sloEligible);
