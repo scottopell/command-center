@@ -27,9 +27,11 @@ export class WorkerRuntime {
   private readonly discovery?:DiscoveryService;
   private readonly leaseFd?:number;
   private readonly pupRead?:PupRead;
+  private readonly ddsqlAliases:string[];
   constructor(discovery?:DiscoveryService,leaseFd?:number,pupRead?:PupRead){
     this.discovery=discovery;this.leaseFd=leaseFd;
     const connections=discovery?.pupConnections;
+    this.ddsqlAliases=connections?.filter(pin=>pin.ddsql).map(pin=>pin.alias)??[];
     if(connections?.length)this.pupRead=pupRead??createPupReader({connections});
   }
   private ready=false;
@@ -104,7 +106,7 @@ export class WorkerRuntime {
       return await new Promise<any>((resolve,reject)=>{
         this.pending.set(id,{resolve,reject,mutation,reads,pup});
         const failed=()=>reject(new AppError(mutation?'outcome_unknown':'unavailable','Worker communication failed; no retry was attempted'));
-        try{this.child!.send({kind:'call',id,payload,phoenix:!!reads,datadog:!!pup},error=>{if(error)failed();});}catch{failed();}
+        try{this.child!.send({kind:'call',id,payload,phoenix:!!reads,datadog:!!pup,...(pup&&this.ddsqlAliases.length&&{ddsqlAliases:this.ddsqlAliases})},error=>{if(error)failed();});}catch{failed();}
       });
     }finally{
       this.pending.delete(id);reads?.lifetime.abort();listener?.[Symbol.dispose]();cancel();

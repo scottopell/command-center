@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type {DatadogClient} from './datadog.ts';
-export type {DatadogClient,DatadogConnection,DatadogConnectionInfo,DatadogMetricSeries,DatadogMetricsQuery,DatadogMetricsResult} from './datadog.ts';
+export type {DatadogClient,DatadogConnection,DatadogConnectionInfo,DatadogMetricSeries,DatadogMetricsQuery,DatadogMetricsResult,DatadogSqlQuery,DatadogSqlResult} from './datadog.ts';
 
 
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };

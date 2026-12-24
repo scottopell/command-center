@@ -1757,6 +1757,18 @@
       "tests": [
         "tests/datadog-runtime.test.ts"
       ]
+    },
+    {
+      "id": "REQ-DD-007",
+      "title": "Execute server-side tabular queries",
+      "feature": "datadog",
+      "code": [
+        "packages/backend/src/datadog.ts",
+        "packages/sdk/src/datadog.ts"
+      ],
+      "tests": [
+        "tests/datadog-sql.test.ts"
+      ]
     }
   ]
 }

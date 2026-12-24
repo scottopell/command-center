@@ -75,6 +75,14 @@ Use `useWorkerMutation(contract, 'save')`; the shared layer rejects duplicate pe
 
 To inspect a Phoenix tool's input schema before authoring a pack, see [Phoenix tool discovery](docs/phoenix-discovery.md).
 
+## Datadog reads
+
+On a dedicated private host, a trusted pack's worker can use `ctx.datadog` when the operator has [approved Pup connections](README.md#optional-local-functions). Check for an absent client and pass an approved alias explicitly. Metrics use `connection(alias).metrics.query({ query, from, to })`. DDSQL uses `connection(alias).ddsql?.query({ query, from, to, rowLimit })`; `ddsql` is absent unless the operator enables it for that connection. Both take increasing absolute times in Unix seconds.
+
+DDSQL is Datadog's SQL dialect for querying Datadog data. The client uses only its read-only tabular API. Pass an integer `rowLimit` from 1 to 10,000. A response that reaches that limit is an error, not a capped success. The client also rejects warnings, provider-reported partial or truncated results, unsupported cells and oversized results. It cannot guarantee detection of partial data that Datadog does not report.
+
+Listing, metrics and DDSQL share one 20-second budget from worker invocation admission, including queueing, authentication, requests and polling. The host submits the query once and follows Datadog's opaque continuation tokens; it does not retry failures. Timeouts and invocation cancellation stop local work, but do not guarantee that Datadog stops a submitted query.
+
 ## Navigation and source links
 
 Declare child screens with `defineScreen({params: schema, View})`, group them with `defineScreens`, and pass that registry in the function definition. `useNavigation(screens)` provides typed push, replace and pushSequence. The framework owns Back, a maximum depth of four, retained covered screens, primary scroll/focus restoration, and sibling Previous/Next replacement. Use `data-nav-item` for stable row identity. There is no app-specific back handler or per-sibling draft restoration.
