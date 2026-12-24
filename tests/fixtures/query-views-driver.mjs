@@ -76,9 +76,10 @@ async function servePack(ui,runtime,failures) {
 // Serve built bytes and translate only the native bridge. No source bundles, browser credentials, or synthetic RPC replies.
 export async function withRenderer({dist,source,mnemonic,artifact,playwrightCore,chromium},check) {
   const [distDir,packSource,playwrightEntry,executablePath]=await Promise.all([
-    realpath(dist),realpath(source),realpath(path.join(playwrightCore,'index.mjs')),realpath(chromium),
+    realpath(dist),source&&realpath(source),realpath(path.join(playwrightCore,'index.mjs')),realpath(chromium),
   ]);
-  for(const name of ['backend.mjs','worker-runtime.mjs','toolchain/runtime/runtime.json','toolchain/builder.mjs'])await access(path.join(distDir,name));
+  const required=['backend.mjs','worker-runtime.mjs','toolchain/runtime/runtime.json',packSource?'toolchain/builder.mjs':'catalog.json'];
+  for(const name of required)await access(path.join(distDir,name));
   const {chromium:browser}=await import(pathToFileURL(playwrightEntry).href);
   const profileRoot=await mkdtemp('/private/tmp/ccq-');
   const home=path.join(profileRoot,'home'),tmp=path.join(profileRoot,'tmp'),data=path.join(profileRoot,'data'),pack=path.join(profileRoot,'pack');
@@ -86,10 +87,7 @@ export async function withRenderer({dist,source,mnemonic,artifact,playwrightCore
   let backend,exited,assets,context,backendLog='';
   const failures=[],messages=[],requests=[],holds=new Set();
   try {
-    await Promise.all([mkdir(home),mkdir(tmp),mkdir(data),cp(packSource,pack,{recursive:true})]);
-    const manifest=await readJSON(path.join(pack,'command-center.json'));
-    // Any non-host dependency would run npm ci. Deliberately accept only no-package.json fixtures.
-    await assert.rejects(access(path.join(pack,'package.json')),{code:'ENOENT'});
+    await Promise.all([mkdir(home),mkdir(tmp),mkdir(data)]);
     backend=spawn(process.execPath,[path.join(distDir,'backend.mjs'),'--data-dir',data,'--port','0'],{cwd:profileRoot,env,stdio:['ignore','pipe','pipe']});
     for(const stream of [backend.stdout,backend.stderr])stream.on('data',chunk=>{backendLog=(backendLog+chunk).slice(-12000);});
     exited=new Promise(resolve=>{backend.once('exit',(code,signal)=>resolve({code,signal}));backend.once('error',error=>resolve({error}));});
@@ -112,32 +110,50 @@ export async function withRenderer({dist,source,mnemonic,artifact,playwrightCore
       assert.equal(reply.ok,true,`${route}: ${reply.error?.message??'unknown service error'}`);
       return reply.result;
     };
-    const candidate=await manage('/management/packs',{action:'add',source:pack},200000);
-    assert.equal(candidate.id,manifest.id);
-    assert.equal(candidate.status,'ready');
-    assert.match(candidate.candidate,digest);
-    const active=await manage('/management/packs',{action:'apply',id:manifest.id,revision:candidate.candidate},30000);
-    assert.equal(active.pack.active,candidate.candidate);
+    let build=distDir,builtArtifact;
+    if(packSource) {
+      await cp(packSource,pack,{recursive:true});
+      const manifest=await readJSON(path.join(pack,'command-center.json'));
+      // Any non-host dependency would run npm ci. Deliberately accept only no-package.json fixtures.
+      await assert.rejects(access(path.join(pack,'package.json')),{code:'ENOENT'});
+      const candidate=await manage('/management/packs',{action:'add',source:pack},200000);
+      assert.equal(candidate.id,manifest.id);
+      assert.equal(candidate.status,'ready');
+      assert.match(candidate.candidate,digest);
+      const active=await manage('/management/packs',{action:'apply',id:manifest.id,revision:candidate.candidate},30000);
+      assert.equal(active.pack.active,candidate.candidate);
+      build=await realpath(path.join(data,'packs/builds',candidate.candidate));
+      builtArtifact=await readJSON(path.join(build,'artifact.json'));
+      assert.equal(builtArtifact.id,manifest.id);
+      assert.equal(builtArtifact.revision,candidate.candidate);
+    }else{
+      builtArtifact=(await readJSON(path.join(distDir,'catalog.json'))).system;
+      assert.equal(builtArtifact?.id,'cc.system');
+      assert.equal(builtArtifact.worker,'worker-runtime.mjs');
+    }
     const catalog=await manage('/catalog');
     const command=catalog.commands.find(item=>item.mnemonic===mnemonic);
-    assert.equal(command?.packId,manifest.id);
-    assert.equal(command.revision,candidate.candidate);
+    assert.equal(command?.packId,builtArtifact.id);
+    assert.equal(command.revision,builtArtifact.revision);
     assert(!command.unavailableReason);
     assert.equal(command.apiEpoch,catalog.runtime.apiEpoch);
-    const build=path.join(data,'packs/builds',candidate.candidate);
-    assert(inside(await realpath(build),await realpath(command.webDirectory)));
-    const uiArtifactRoot=artifact?await realpath(artifact):await realpath(build);
-    const uiArtifact=await readJSON(path.join(uiArtifactRoot,'artifact.json'));
+    const workerUI=await realpath(command.webDirectory);
+    assert(inside(build,workerUI));
+    const uiArtifactRoot=artifact?await realpath(artifact):build;
+    const uiArtifact=artifact?await readJSON(path.join(uiArtifactRoot,'artifact.json')):builtArtifact;
     const uiFunction=uiArtifact.functions.find(item=>item.mnemonic===mnemonic);
     assert.equal(uiArtifact.id,command.packId);
     assert.equal(uiArtifact.apiEpoch,command.apiEpoch);
     assert.equal(uiFunction?.id,command.id);
     assert.deepEqual(uiFunction.operations,command.operations);
     assert.match(uiArtifact.revision,digest);
-    assert.match(uiArtifact.checkedWith,digest);
-    if(!artifact)assert.equal(uiArtifact.checkedWith,catalog.runtime.fingerprint);
+    if(packSource) {
+      assert.match(uiArtifact.checkedWith,digest);
+      if(!artifact)assert.equal(uiArtifact.checkedWith,catalog.runtime.fingerprint);
+    }
     const ui=await realpath(path.resolve(uiArtifactRoot,uiFunction.uiDirectory));
     assert(inside(uiArtifactRoot,ui));
+    if(!artifact)assert.equal(ui,workerUI);
     assets=await servePack(ui,catalog.runtime,failures);
     const rpc=(operation,input)=>{
       assert(Object.hasOwn(command.operations,operation),`Undeclared ${mnemonic} operation: ${operation}`);
@@ -213,7 +229,7 @@ export async function withRenderer({dist,source,mnemonic,artifact,playwrightCore
       holds.add(item);
       return {received:()=>deadline(received.promise,'held worker reply'),release:()=>{holds.delete(item);delivery.resolve();}};
     };
-    await check({launch,hold,rpc,messages,requests});
+    await check({launch,hold,rpc,messages,requests,data});
     assert.deepEqual(failures,[]);
     console.log(JSON.stringify({mnemonic,chromium:browserVersion,uiRevision:uiArtifact.revision,uiCheckedWith:uiArtifact.checkedWith,workerRevision:command.revision,runtime:catalog.runtime.fingerprint,browserRPCs:requests.length,workerFailures:requests.filter(request=>request.reply?.ok===false).length,viewReady:messages.filter(message=>message.kind==='viewReady').length}));
   }catch(error){

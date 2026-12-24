@@ -15,7 +15,7 @@ See [ADR-017](../adrs/017_runtime-packs-and-transition-diagnostics.md) and [ADR-
 | **REQ-ST-001:** Measure a framework-owned responsiveness checkpoint | ✅ Complete | Real SDK controlled-frame test passes without a timer fallback; foreground conformance suite requires a visible test host. |
 | **REQ-ST-002:** Detect stragglers without canceling | ✅ Complete | Permanent eligibility, notification wiring and retained misses pass deterministic native checks. |
 | **REQ-ST-003:** Persist bounded diagnostic evidence | ✅ Complete | Deterministic detector, bounded history/CLI and actual WebKit STRAG checks. |
-| **REQ-ST-004:** Inspect history through a normal function | ✅ Complete | History/CLI exclude background records from the SLO counts/maxima; live STRAG shows exclusions separately. |
+| **REQ-ST-004:** Inspect history through a normal function | ✅ Complete | History/CLI exclude background records from SLO counts and maxima. STRAG additionally hides deliberate SLOW runs by default, with an opt-in and a function picker drawn from retained history. The filter-panel test uses headless Chromium and the real local worker, not AppKit or WKWebView. |
 
 **Progress:** 4 of 4 complete.
 
