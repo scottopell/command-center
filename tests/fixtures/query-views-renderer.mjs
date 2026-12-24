@@ -275,23 +275,43 @@ export async function checkQueryViews({launch,hold,rpc,messages,requests}) {
   console.log('PASS reset to declared defaults and fresh document/cache/draft with invocation tail');
 }
 
-export async function checkNotes({launch,hold,requests}) {
+export async function checkNotes({launch,hold,requests},{existingArtifact=false}={}) {
   const initial=hold(r=>r.operation==='read');
   const first=await launch(),{page}=first;
   assert.deepEqual((await initial.received()).reply,{ok:true,result:[]});
-  await page.getByText('Reading notes…',{exact:true}).waitFor();
+  const loading=existingArtifact?page.getByText(/^(Reading|Loading) notes…$/):page.getByRole('status').filter({hasText:/^Loading notes…$/});
+  await loading.waitFor();
   const draft=page.getByRole('textbox',{name:'Note'});
   assert(await draft.evaluate(input=>input===document.activeElement));
   initial.release();
-  await page.getByText('Reading notes…',{exact:true}).waitFor({state:'hidden'});
+  await loading.waitFor({state:'hidden'});
+  if(!existingArtifact)await page.getByText('No notes yet.',{exact:true}).waitFor();
+  const refreshed=hold(r=>r.invocation===first.id&&r.operation==='read');
   await draft.fill('Offline synthetic note');
   await page.getByRole('button',{name:'Save note'}).click();
+  const current=await refreshed.received();
+  assert.equal(current.reply.ok,true);
+  assert.equal(current.reply.result[0]?.text,'Offline synthetic note');
+  if(!existingArtifact)await page.getByText('Updating notes…',{exact:true}).waitFor();
+  refreshed.release();
   await page.getByText('Offline synthetic note',{exact:true}).waitFor();
   await until(async()=>await draft.inputValue()==='','NOTES clears submitted text');
+  if(!existingArtifact){
+    const note=page.locator('.cc-query-content [data-nav-item]').getByText('Offline synthetic note',{exact:true});
+    assert.equal(await note.count(),1);
+    const pending=hold(r=>r.invocation===first.id&&r.operation==='save');
+    await draft.fill('Second synthetic note');
+    await page.getByRole('button',{name:'Save note'}).click();
+    assert.deepEqual((await pending.received()).reply,{ok:true,result:{saved:true}});
+    await draft.fill('New unsaved draft');
+    pending.release();
+    await page.getByText('Second synthetic note',{exact:true}).waitFor();
+    assert.equal(await draft.inputValue(),'New unsaved draft');
+  }
   const fresh=await launch();
   await fresh.page.getByText('Offline synthetic note',{exact:true}).waitFor();
   assert.equal(await fresh.page.getByRole('textbox',{name:'Note'}).inputValue(),'');
-  assert.equal(requests.filter(r=>r.operation==='save').length,1);
+  assert.equal(requests.filter(r=>r.operation==='save').length,existingArtifact?1:2);
   assert(requests.some(r=>r.operation==='read'&&r.invocation===fresh.id));
   console.log('PASS NOTES initial loading, worker write and automatic read refresh, fresh invocation reads isolated saved note');
 }
