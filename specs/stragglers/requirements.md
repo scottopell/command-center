@@ -30,4 +30,8 @@ THE SYSTEM SHALL provide STRAG as an ordinary read-only function with time/funct
 
 STRAG list requests SHALL accept optional case-insensitive function exclusions. Exclusions SHALL apply before result limits and to summary counts and maxima, without removing recorded transitions. A request without exclusions SHALL retain the existing results.
 
+The STRAG view SHALL start with the last 7 days, all functions, stragglers only, and SLOW hidden. It SHALL offer 1-, 7-, and 30-day ranges and a custom start date. Selecting SLOW SHALL include it in the same filter change; hiding it again SHALL clear a SLOW selection in the same change. When included, SLOW SHALL be labeled as an intentional delay test, without changing its stored eligibility or classification. Reset SHALL restore the defaults.
+
+Function choices SHALL come from a separate read of bounded retained history, independent of the selected time, function, straggler filter and row limit. An unavailable catalog SHALL NOT block the transition list or hide All functions or SLOW. Choosing a function SHALL match its recorded mnemonic regardless of case, without changing stored spellings. The view SHALL use the shared query controls, keep previous results inert during a selection change, and offer a refresh of the current selection. Existing list and detail requests SHALL retain their behavior and response shapes.
+
 **Rationale:** The framework should serve its own useful management views.

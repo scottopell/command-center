@@ -1649,12 +1649,14 @@
         "native/CommandCenter/Shell.swift",
         "packages/sdk/src/framework.tsx",
         "packages/backend/src/diagnostics.ts",
+        "packages/contracts/src/diagnostics.ts",
         "functions/strag/ui.tsx",
         "functions/strag/worker.ts",
         "packages/cli/src/main.ts"
       ],
       "tests": [
         "tests/diagnostics.test.ts",
+        "tests/fixtures/strag-renderer.mjs",
         "native/CommandCenterTests/StragglerTests.swift",
         "native/CommandCenterTests/PackTests.swift"
       ]

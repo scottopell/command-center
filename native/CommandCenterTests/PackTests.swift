@@ -109,11 +109,16 @@ import WebKit
     func testForcedStragglerIsRecordedAndBrowsable() async throws {
         try await waitFor{FileManager.default.fileExists(atPath:self.directory.appendingPathComponent("connection.json").path)}
         launch("SLOW 600");shell.append("still delivered");try await waitFor{self.shell.active?.phase == .interactive}
-        XCTAssertTrue(shell.active!.measurement!.straggler);shell.collector.flush()
+        let measurement=try XCTUnwrap(shell.active?.measurement)
+        XCTAssertTrue(measurement.straggler);shell.collector.flush()
+        let forcedRow=".cc-query-content:not([inert]) tr[data-nav-item='\(measurement.id)']"
         let value=try await shell.web!.evaluateJavaScript("document.querySelector('[name=title]').value") as? String;XCTAssertEqual(value,"still delivered")
         launch("STRAG");try await waitFor{self.shell.active?.phase == .interactive}
-        try await waitJS("Array.from(document.querySelectorAll('tbody tr')).some(row=>row.textContent.includes('SLOW'))")
-        _=try await shell.web!.evaluateJavaScript("document.querySelector('tbody button').click()")
+        try await waitJS("document.querySelector('.cc-query-content[aria-busy=false]:not([inert])') !== null")
+        try await waitJS("document.querySelector(\"\(forcedRow)\") === null")
+        _=try await shell.web!.evaluateJavaScript("document.querySelector('.cc-filter-bar input[type=checkbox]').click()")
+        try await waitJS("document.querySelector(\"\(forcedRow)\")?.textContent.includes('SLOW · intentional test') === true")
+        _=try await shell.web!.evaluateJavaScript("document.querySelector(\"\(forcedRow) button\").click()")
         try await waitFor{self.shell.active?.entryDepth==2 && self.shell.active?.phase == .interactive}
         try await waitJS("document.body.textContent.includes('Straggler detected')")
     }
