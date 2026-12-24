@@ -14,6 +14,7 @@ import { dataDirectory, defaultPort, standardDataDirectory } from './config.ts';
 import {discoveryRequest,loadDiscovery} from './mcp-discovery.ts';
 import {claimDataDirectory,leaseBusyExitCode} from './data-directory-lease.ts';
 import {WorkerRuntime} from './runtime.ts';
+import type {PupRead} from './datadog.ts';
 import {PackManager} from '../../packs/src/manager.ts';
 import {managementActionSchema} from '../../packs/src/control.ts';
 import type {ActivePack} from './runtime-worker.ts';
@@ -22,8 +23,8 @@ import {API_EPOCH} from '../../packs/src/runtime-contract.ts';
 export const MAX_RPC_RESPONSE_BYTES = 2 * 1024 * 1024;
 
 // REQ-BW-001/010: one per-user loopback listener; credentials never enter page content.
-export async function startServer({ directory:requested, port = defaultPort, resources, privateTools=false }: {
-  directory?: string; port?: number; resources?:string; privateTools?:boolean;
+export async function startServer({ directory:requested, port = defaultPort, resources, privateTools=false, pupRead }: {
+  directory?: string; port?: number; resources?:string; privateTools?:boolean; pupRead?:PupRead;
 } = {}) {
   const defaultDirectory=dataDirectory(),normalDirectories=[defaultDirectory,standardDataDirectory()];
   if(privateTools&&(process.platform!=='darwin'||!requested||!path.isAbsolute(requested)||normalDirectories.some(folder=>path.resolve(requested)===path.resolve(folder)))){
@@ -37,7 +38,7 @@ export async function startServer({ directory:requested, port = defaultPort, res
   const cleanup=new AsyncDisposableStack();
   const lease=process.platform==='darwin'?await claimDataDirectory(directory):undefined;
   if(lease)cleanup.defer(()=>lease.close());
-  try{return await startLeasedServer(directory,port,resources,privateTools,lease?.fd,cleanup);}
+  try{return await startLeasedServer(directory,port,resources,privateTools,lease?.fd,cleanup,pupRead);}
   catch(error){await cleanup.disposeAsync();throw error;}
 }
 
@@ -54,7 +55,7 @@ async function checkPrivateDataDirectory(directory:string){
   for(const name of ['data.sqlite','data.sqlite-wal','data.sqlite-shm','data.sqlite-journal','packs/registry.json','packs/catalog.json'])await inspect(name);
 }
 
-async function startLeasedServer(directory:string,port:number,resources:string|undefined,privateTools:boolean,leaseFd:number|undefined,cleanup:AsyncDisposableStack){
+async function startLeasedServer(directory:string,port:number,resources:string|undefined,privateTools:boolean,leaseFd:number|undefined,cleanup:AsyncDisposableStack,pupRead?:PupRead){
   if(privateTools)await checkPrivateDataDirectory(directory);
   await chmod(directory,0o700);
   const discovery=await loadDiscovery(directory,privateTools);
@@ -66,7 +67,7 @@ async function startLeasedServer(directory:string,port:number,resources:string|u
   const functions=['DRQS','HOST','SLOW','STRAG'].map(mnemonic=>({id:mnemonic.toLowerCase(),mnemonic,title:{DRQS:'Development request system',HOST:'Host and user services',SLOW:'Lifecycle conformance',STRAG:'Transition diagnostics'}[mnemonic]!,uiDirectory:`functions/${mnemonic.toLowerCase()}/web`,operations:Object.fromEntries(Object.entries(definitions[mnemonic as keyof typeof definitions]??{}).map(([key,value])=>[key,value.mutating]))}));
   let system:ActivePack={directory:resourceRoot,artifact:{id:SYSTEM_PACK,apiEpoch:API_EPOCH,revision:'development',worker:'worker-runtime.mjs',functions,localSourceOrigins:[]}};
   try{const catalog=JSON.parse(await readFile(path.join(resourceRoot,'catalog.json'),'utf8'));if(catalog.system?.apiEpoch===API_EPOCH)system={directory:resourceRoot,artifact:catalog.system};}catch{}
-  const runtime=new WorkerRuntime(discovery,leaseFd),packs=new PackManager(directory,path.join(resourceRoot,'toolchain'),system,runtime,store,discovery.trustedPack,leaseFd);
+  const runtime=new WorkerRuntime(discovery,leaseFd,pupRead),packs=new PackManager(directory,path.join(resourceRoot,'toolchain'),system,runtime,store,discovery.trustedPack,leaseFd);
   cleanup.defer(()=>runtime.close());
   cleanup.defer(()=>packs.close());
   await packs.initialize();await runtime.start(await packs.configuration());await packs.publish();
@@ -125,7 +126,9 @@ async function startLeasedServer(directory:string,port:number,resources:string|u
         try{send(200,{ok:true,result:await job},true);}finally{managementJobs.delete(job);}
         return;
       }
-      const reply=await runtime.call(raw);
+      const caller=new AbortController(),disconnect=()=>caller.abort();
+      res.once('close',disconnect);if(res.destroyed)disconnect();
+      const reply=await runtime.call(raw,caller.signal).finally(()=>res.removeListener('close',disconnect));
       // Successful dispatch already established a valid registered envelope; payload flags never classify writes.
       const request=(raw&&typeof raw==='object'?raw:{}) as {function:string;operation:string};
       send(reply.ok?200:reply.error?.code==='not_found'?404:reply.error?.code==='validation'?400:500,reply,runtime.operations[request.function]?.[request.operation]===true);

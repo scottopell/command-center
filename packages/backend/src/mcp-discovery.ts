@@ -5,6 +5,7 @@ import path from 'node:path';
 import {z} from 'zod';
 import {argumentType,type JsonObject} from './mcp-types.ts';
 import {AppError} from '../../sdk/src/contracts.ts';
+import {pupConnectionsSchema} from './datadog.ts';
 import {brokerCancelled,brokerTimedOut,discoverBroker,discoveryError,prepareReadBroker,safePayload,uniqueJsonMembers} from './mcp-wire.ts';
 
 const uid=process.geteuid?.();
@@ -18,7 +19,7 @@ const trustedPackSchema=z.strictObject({
   id:z.string().regex(/^[a-z][a-z0-9.-]{0,95}$/),source:z.string().min(2).max(4096).refine(canonicalPath),
 });
 const config=z.strictObject({version:z.literal(1),socketPath:z.string().min(2).max(107),authorServers:z.array(server).max(64).default([]),
-  privateConsumer:z.strictObject({trustedPack:trustedPackSchema,tools:z.array(pinnedTool).max(256)}).optional(),
+  privateConsumer:z.strictObject({trustedPack:trustedPackSchema,tools:z.array(pinnedTool).max(256),pupConnections:pupConnectionsSchema.optional()}).optional(),
 });
 const catalog=z.object({source_revision:revision,tools:z.array(z.object({
   name:toolName,schema_revision:revision,input_schema:z.custom<JsonObject>(value=>value!==null&&typeof value==='object'&&!Array.isArray(value)),
@@ -91,6 +92,7 @@ export type DiscoveryService={
   aliases():{servers:string[];reason?:string};
   discover(server:string,signal?:AbortSignal):Promise<unknown>;
   trustedPack?:{id:string;source:string};
+  pupConnections?:z.output<typeof pupConnectionsSchema>;
   openReadSession(packId:string,declarations:Readonly<Record<string,Target>>,handlerSignal:AbortSignal):
     {read(alias:string,args:unknown,signal?:AbortSignal):Promise<unknown>}|undefined;
 };
@@ -138,6 +140,7 @@ export async function loadDiscovery(directory:string,privateTools=false):Promise
     };
     return {
       trustedPack,
+      pupConnections:privateConsumer?.pupConnections,
       aliases:()=>({servers:[...exposed]}),
       async discover(name,signal){
         if(!exposed.has(name))throw discoveryError('mcp_discovery_denied','This server is not exposed for author discovery.');

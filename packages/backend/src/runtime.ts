@@ -1,10 +1,12 @@
 import {fork,type ChildProcess} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {addAbortListener} from 'node:events';
 import {AppError} from '../../contracts/src/core.ts';
 import type {RuntimeConfiguration} from './runtime-worker.ts';
 import {API_EPOCH} from '../../packs/src/runtime-contract.ts';
 import {publicError} from './dispatcher.ts';
 import type {DiscoveryService} from './mcp-discovery.ts';
+import {createPupReader,pupBudgetMs,pupCancelled,pupTimedOut,type PupRead} from './datadog.ts';
 
 type ReadScope={
   session:NonNullable<ReturnType<DiscoveryService['openReadSession']>>;
@@ -12,7 +14,8 @@ type ReadScope={
   latest:number;
   requests:Map<number,AbortController>;
 };
-type Pending={resolve:(body:any)=>void;reject:(error:Error)=>void;mutation:boolean;reads?:ReadScope};
+type PupScope={deadline:number;lifetime:AbortController;latest:number;reading:boolean};
+type Pending={resolve:(body:any)=>void;reject:(error:Error)=>void;mutation:boolean;reads?:ReadScope;pup?:PupScope};
 
 // REQ-PK-006/007: one shared replaceable runtime; pending tracks handlers, not sockets.
 export class WorkerRuntime {
@@ -23,7 +26,12 @@ export class WorkerRuntime {
   private closing=false;
   private readonly discovery?:DiscoveryService;
   private readonly leaseFd?:number;
-  constructor(discovery?:DiscoveryService,leaseFd?:number){this.discovery=discovery;this.leaseFd=leaseFd;}
+  private readonly pupRead?:PupRead;
+  constructor(discovery?:DiscoveryService,leaseFd?:number,pupRead?:PupRead){
+    this.discovery=discovery;this.leaseFd=leaseFd;
+    const connections=discovery?.pupConnections;
+    if(connections?.length)this.pupRead=pupRead??createPupReader({connections});
+  }
   private ready=false;
   private configuration?:RuntimeConfiguration;
   operations:Record<string,Record<string,boolean>>={};
@@ -52,8 +60,12 @@ export class WorkerRuntime {
         else if(message.kind==='reply')this.pending.get(message.id)?.resolve(message.body);
         else if(message.kind==='phoenixRead')void this.read(child,message);
         else if(message.kind==='phoenixCancel')this.pending.get(message.id)?.reads?.requests.get(message.requestId)?.abort();
+        else if(message.kind==='pupRead')void this.readPup(child,message);
       });
       child.once('error',error=>finish(error));
+      child.once('disconnect',()=>{
+        if(this.child===child)for(const waiter of this.pending.values())waiter.pup?.lifetime.abort(pupCancelled());
+      });
       child.once('exit',()=>{
         finish(new Error('Worker process exited during startup'));
         if(this.child===child){
@@ -65,7 +77,7 @@ export class WorkerRuntime {
       catch(error){finish(error instanceof Error?error:new Error('Worker startup IPC failed'));}
     });}catch(error){await this.stopChild(child,false);throw error;}
   }
-  async call(payload:any){
+  async call(payload:any,caller?:AbortSignal){
     if(this.closing)throw new AppError('unavailable','CommandCenter is shutting down; this request was not admitted');
     if(!this.accepting)throw new AppError('maintenance','CommandCenter is applying an update; this request was not admitted');
     if(!this.available)throw new AppError('unavailable','The worker process is unavailable');
@@ -74,7 +86,7 @@ export class WorkerRuntime {
     if(payload?.revision&&payload.revision!==this.revisions[payload.function])throw new AppError('conflict','The function has been updated. Relaunch before making another request. This request was not admitted.');
     const id=++this.sequence,mutation=this.operations[payload?.function]?.[payload?.operation]===true;
     // Resolve the capability from the admitted function's active artifact, not from IPC input.
-    let reads:ReadScope|undefined;
+    let reads:ReadScope|undefined,pup:PupScope|undefined;
     const trusted=this.discovery?.trustedPack;
     if(trusted&&typeof payload?.function==='string'&&typeof payload.operation==='string'&&Object.hasOwn(this.operations[payload.function]??{},payload.operation)){
       const pack=this.configuration?.packs.find(p=>p.artifact.id===trusted.id&&p.artifact.privatePackSource===trusted.source);
@@ -82,17 +94,42 @@ export class WorkerRuntime {
       if(pack&&fn){
         const lifetime=new AbortController(),session=this.discovery?.openReadSession(pack.artifact.id,fn.mcpReads??{},lifetime.signal);
         if(session)reads={session,lifetime,latest:0,requests:new Map()};
+        if(this.pupRead)pup={deadline:performance.now()+pupBudgetMs,lifetime:new AbortController(),latest:0,reading:false};
       }
     }
+    const cancel=()=>pup?.lifetime.abort(pupCancelled());
+    const listener=pup&&caller&&addAbortListener(caller,cancel);
+    if(caller?.aborted)cancel();
     try{
       return await new Promise<any>((resolve,reject)=>{
-        this.pending.set(id,{resolve,reject,mutation,reads});
+        this.pending.set(id,{resolve,reject,mutation,reads,pup});
         const failed=()=>reject(new AppError(mutation?'outcome_unknown':'unavailable','Worker communication failed; no retry was attempted'));
-        try{this.child!.send({kind:'call',id,payload,phoenix:!!reads},error=>{if(error)failed();});}catch{failed();}
+        try{this.child!.send({kind:'call',id,payload,phoenix:!!reads,datadog:!!pup},error=>{if(error)failed();});}catch{failed();}
       });
     }finally{
-      this.pending.delete(id);reads?.lifetime.abort();
+      this.pending.delete(id);reads?.lifetime.abort();listener?.[Symbol.dispose]();cancel();
     }
+  }
+  private async readPup(child:ChildProcess,{id,requestId,request}:any){
+    const scope=this.pending.get(id)?.pup;
+    if(!scope||!this.pupRead||!Number.isSafeInteger(requestId)||requestId<=scope.latest)return;
+    scope.latest=requestId;
+    const reply=(body:unknown)=>{
+      if(this.child!==child||!child.connected||this.pending.get(id)?.pup!==scope)return;
+      try{child.send({kind:'pupReply',id,requestId,body},()=>{});}catch{/* IPC closed. */}
+    };
+    if(scope.reading){reply({ok:false,error:publicError(new AppError('datadog_busy','Await the previous Datadog read before starting another.'))});return;}
+    const remaining=Math.ceil(scope.deadline-performance.now());
+    if(remaining<=0){reply({ok:false,error:publicError(pupTimedOut())});return;}
+    const timeout=new AbortController(),signal=AbortSignal.any([scope.lifetime.signal,timeout.signal]);
+    const timer=setTimeout(()=>timeout.abort(pupTimedOut()),remaining);
+    scope.reading=true;
+    try{
+      signal.throwIfAborted();const result=await this.pupRead(request,signal,scope.deadline);signal.throwIfAborted();
+      if(performance.now()>=scope.deadline)throw pupTimedOut();
+      reply({ok:true,result});
+    }catch(error){reply({ok:false,error:publicError(error)});}
+    finally{clearTimeout(timer);scope.reading=false;}
   }
   private async read(child:ChildProcess,{id,requestId,alias,args}:any){
     const scope=this.pending.get(id)?.reads;

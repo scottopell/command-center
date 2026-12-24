@@ -1680,6 +1680,83 @@
         "native/CommandCenterTests/PackTests.swift",
         "native/CommandCenterTests/PackManagementTests.swift"
       ]
+    },
+    {
+      "id": "REQ-DD-001",
+      "title": "Select an explicit connection",
+      "feature": "datadog",
+      "code": [
+        "packages/backend/src/datadog.ts",
+        "packages/sdk/src/datadog.ts"
+      ],
+      "tests": [
+        "tests/datadog-reader.test.ts"
+      ]
+    },
+    {
+      "id": "REQ-DD-002",
+      "title": "Reuse owner-managed authentication",
+      "feature": "datadog",
+      "code": [
+        "packages/backend/src/datadog.ts"
+      ],
+      "tests": [
+        "tests/datadog-reader.test.ts"
+      ]
+    },
+    {
+      "id": "REQ-DD-003",
+      "title": "Query measurements directly",
+      "feature": "datadog",
+      "code": [
+        "packages/backend/src/datadog.ts",
+        "packages/sdk/src/datadog.ts"
+      ],
+      "tests": [
+        "tests/datadog-reader.test.ts"
+      ]
+    },
+    {
+      "id": "REQ-DD-004",
+      "title": "Contain credentials",
+      "feature": "datadog",
+      "code": [
+        "packages/backend/src/datadog.ts",
+        "packages/backend/src/runtime.ts",
+        "packages/sdk/src/datadog.ts"
+      ],
+      "tests": [
+        "tests/datadog-reader.test.ts"
+      ]
+    },
+    {
+      "id": "REQ-DD-005",
+      "title": "Bound remote work",
+      "feature": "datadog",
+      "code": [
+        "packages/backend/src/datadog.ts",
+        "packages/backend/src/runtime.ts",
+        "packages/backend/src/runtime-worker.ts",
+        "packages/backend/src/server.ts"
+      ],
+      "tests": [
+        "tests/datadog-reader.test.ts",
+        "tests/datadog-runtime.test.ts"
+      ]
+    },
+    {
+      "id": "REQ-DD-006",
+      "title": "Supply the integration through the host",
+      "feature": "datadog",
+      "code": [
+        "packages/backend/src/dispatcher.ts",
+        "packages/backend/src/runtime-worker.ts",
+        "packages/sdk/src/contracts.ts",
+        "packages/sdk/src/datadog.ts"
+      ],
+      "tests": [
+        "tests/datadog-runtime.test.ts"
+      ]
     }
   ]
 }

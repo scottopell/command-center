@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import type {DatadogClient} from './datadog.ts';
+export type {DatadogClient,DatadogConnection,DatadogConnectionInfo,DatadogMetricSeries,DatadogMetricsQuery,DatadogMetricsResult} from './datadog.ts';
+
 
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 export interface KVOperations {
@@ -10,6 +13,8 @@ export interface KVOperations {
 export interface WorkerKV extends KVOperations { transaction<T>(work: (tx: KVOperations) => Promise<T>): Promise<T> }
 export interface WorkerContext {
   kv: WorkerKV;
+  /** Optional host-provided metrics reads using a named local Pup connection. */
+  datadog?: DatadogClient;
   /** Available only for the trusted pack on a private host. Validate the result before using it. */
   phoenix?: { read(alias:string,args:Record<string,unknown>,options?:{signal?:AbortSignal}):Promise<unknown> };
 }
