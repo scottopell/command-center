@@ -118,4 +118,6 @@ For a breaking API change, bump the epoch and update your functions together. Ru
 
 Legacy packs using sdkVersion need a one-time manifest change to apiEpoch: 1, followed by Rebuild and Apply. Compatible installed artifacts continue working if their source folder is moved or unavailable. The CC installation supplies SDK updates; there is no separate network SDK updater.
 
+On a dedicated private host, a trusted pack can name approved Phoenix reads in each function's manifest with `mcpReads: { "local-alias": { "server": "server-alias", "tool": "tool-name" } }`. A declaration does not grant access. The host verifies the active build's `artifact.json` and `worker.mjs` against the recorded digest, not copied assets or browser output. It also checks the approved source and tool revisions. The normal host refuses these declarations. Use `await context.phoenix?.read(alias, args, { signal })` in a worker, check that `phoenix` is available, and validate the `unknown` result with the pack's own schema. The host does not repin or retry a call. An error with `details.dispatch: "not_sent"` confirms no invocation; `"unknown"` does not.
+
 System STRAG receives one explicitly host-wired read-only diagnostics reader. Private pack visibility is separate from system provenance; folders cannot grant themselves platform dependencies.

@@ -25,8 +25,9 @@ As a local coding agent or command-center function, I need a stable application 
 | **REQ-BW-011:** Keep human and agent workflows consistent | ✅ Complete | Human/agent defaults, validation, CLI journeys and shared persisted records verified. |
 | **REQ-BW-012:** Persist worker data through a small scoped store | ✅ Complete | Real SQLite tests cover namespace isolation, replacement/null, expired handles, rollback and no callback retry. |
 | **REQ-BW-019:** Discover input schemas before a function is installed | ✅ Complete | A disposable broker test verifies scoped metadata and no tool dispatch. |
+| **REQ-BW-020:** Limit Phoenix reads to a trusted private pack | Pending | Disposable tests cover installed worker dispatch, pinned tool revisions, and exclusive ownership of the data directory. Hosted checks pending. |
 
-**Progress:** 13 of 13 complete.
+**Progress:** 13 of 14 complete.
 
 Implementation evidence: [code, tests and measurement scope](../../verification/README.md).
 

@@ -602,6 +602,29 @@
       ]
     },
     {
+      "id": "REQ-BW-020",
+      "title": "Limit Phoenix reads to a trusted private pack",
+      "feature": "function-workers",
+      "code": [
+        "packages/backend/src/data-directory-lease.ts",
+        "packages/backend/src/mcp-discovery.ts",
+        "packages/backend/src/mcp-wire.ts",
+        "packages/backend/src/runtime.ts",
+        "packages/backend/src/runtime-worker.ts",
+        "packages/backend/src/server.ts",
+        "packages/packs/src/builder.ts",
+        "packages/packs/src/manager.ts",
+        "packages/packs/src/private-artifact.ts",
+        "packages/packs/src/manifest.ts",
+        "packages/sdk/src/contracts.ts"
+      ],
+      "tests": [
+        "tests/backend-lease.test.ts",
+        "tests/phoenix-private.test.ts",
+        "tests/phoenix-read-wire.test.ts"
+      ]
+    },
+    {
       "id": "REQ-DR-001",
       "title": "Choose stable routing groups",
       "feature": "drqs",

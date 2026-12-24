@@ -216,6 +216,11 @@ surface WorkerBoundary {
         -- A missing commit acknowledgement is not that evidence; for a mutation
         -- it produces MutationOutcomeUncertain instead. The committed flag models
         -- confirmed commit knowledge, not a proof that an uncertain write is absent.
+    @guarantee PrivatePhoenixRead
+        -- REQ-BW-020: only the trusted pack's admitted handler can name a read
+        -- declared by its active build and pinned to an operator-approved tool.
+        -- A missing or stale approval cannot dispatch. Normal hosts have no
+        -- worker read capability; discovery cannot dispatch on either host.
     @guarantee RestartDoesNotReplayRequests
         -- REQ-BW-005,009: committed records survive restart. In-flight requests
         -- are not durable jobs, and service restart does not reconstruct or replay

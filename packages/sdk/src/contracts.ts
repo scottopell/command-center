@@ -8,7 +8,11 @@ export interface KVOperations {
   list(prefix?: string): Promise<Array<{ key: string; value: JsonValue }>>;
 }
 export interface WorkerKV extends KVOperations { transaction<T>(work: (tx: KVOperations) => Promise<T>): Promise<T> }
-export interface WorkerContext { kv: WorkerKV }
+export interface WorkerContext {
+  kv: WorkerKV;
+  /** Available only for the trusted pack on a private host. Validate the result before using it. */
+  phoenix?: { read(alias:string,args:Record<string,unknown>,options?:{signal?:AbortSignal}):Promise<unknown> };
+}
 
 export class AppError extends Error {
   code: string;

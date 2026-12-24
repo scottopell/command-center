@@ -128,3 +128,14 @@ THE SYSTEM SHALL provide authenticated local `phoenix discover` to list configur
 THE SYSTEM SHALL distinguish an empty tool list from a failed request. Discovery SHALL NOT invoke a tool, install a pack, or change access or configuration.
 
 **Rationale:** Authors can inspect actual tool inputs without installing a pack or maintaining their own copy of a provider catalog.
+
+
+---
+
+### REQ-BW-020: Limit Phoenix reads to a trusted private pack
+
+THE SYSTEM SHALL expose `phoenix.read` only to handlers of the one trusted pack on an explicitly selected private host. It SHALL use the admitted function's declarations from the active immutable build. Before dispatch, the host SHALL check each requested alias against the operator's approved read-only tools and their pinned source and schema revisions. Missing declarations, unapproved tools and stale pins SHALL NOT invoke a tool.
+
+The private host SHALL hold exclusive ownership of its data directory among compatible backends. Normal mode SHALL NOT activate private builds or expose `phoenix.read`. Read requests SHALL be bounded, cancellable, and not retried by the host. An error SHALL distinguish confirmed no dispatch from an unknown outcome. The pack SHALL validate the returned data before use.
+
+**Rationale:** A private pack can read from an existing Phoenix connection without giving itself or another pack new access.
