@@ -1,14 +1,23 @@
 import {drqsContract,hostContract} from '../packages/contracts/src/builtins.ts';
-import {AppError} from '../packages/sdk/src/contracts.ts';
+import {AppError, defineContract, operation} from '../packages/sdk/src/contracts.ts';
+import {FilterController} from '../packages/sdk/src/filters.ts';
+import {z} from 'zod';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {QueryObserver} from '@tanstack/react-query';
-import type {InvocationQueries as Session, QuerySessionOptions} from '../packages/sdk/src/queries.tsx';
+import {createElement as h} from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import type {DataQueryResult, InvocationQueries as Session, QuerySessionOptions} from '../packages/sdk/src/queries.tsx';
 
-// Compile the React module for Node without a DOM; tests exercise its real QueryClient/MutationCache.
-const compiled=await build({entryPoints:['packages/sdk/src/queries.tsx'],bundle:true,platform:'node',format:'esm',write:false});
-const {InvocationQueries}=await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64')) as typeof import('../packages/sdk/src/queries.tsx');
+// Run the real QueryClient and render the hooks without a DOM. Use the same React instance as the renderer.
+const compiled=await build({entryPoints:['packages/sdk/src/queries.tsx'],bundle:true,platform:'node',format:'esm',write:false,
+  plugins:[{name:'test-react-instance',setup(builder){
+    builder.onResolve({filter:/^react(?:\/|$)/},args=>({path:import.meta.resolve(args.path),external:true}));
+  }}],
+});
+const {InvocationQueries, InvocationQueryProvider, EntryQueryProvider, defineQuery, text,
+  useDataQuery, useWorkerQuery, QueryContent, FilterBar}=await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64')) as typeof import('../packages/sdk/src/queries.tsx');
 function deferred<T>(){let resolve!:(value:T)=>void,reject!:(error:unknown)=>void;const promise=new Promise<T>((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};}
 const group=(name:string)=>[{number:42,id:'fixture',name,products:[]}];
 const identity={id:'fixture@example.test',name:'Fixture'};
@@ -175,4 +184,177 @@ test('a mounted screen shows cached data immediately and revalidates without gat
       assert.equal((observer.getCurrentResult().data as any)[0].name,'Owner changed');assert.equal(calls,2);
     }finally{release();}
   }finally{s.dispose();}
+});
+
+// REQ-QL-010/011: the framework's applied input, not its draft, selects a validated worker key.
+test('regular and filtered declarations share the validated cache without mixing selections', async t => {
+  t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: 1000});
+  const worker = defineContract('QUERYFIXTURE', {
+    list: operation(z.strictObject({search: z.string().trim(), offset: z.number().int().nonnegative().default(0)}),
+      z.strictObject({rows: z.array(z.string()), total: z.number()})),
+  });
+  const regular = defineQuery({operation: [worker, 'list'], label: 'Regular list'});
+  const filtered = defineQuery({operation: [worker, 'list'], label: 'Filtered list', pageSize: 10,
+    filters: {search: text({label: 'Search'})}, toInput: ({search}, {offset}) => ({search, offset})});
+  const requests: Array<ReturnType<typeof deferred<unknown>> & {input: unknown; signal: AbortSignal}> = [];
+  const s = session((_worker, _op, input, {signal}) => {
+    assert.ok(signal);
+    const request = {...deferred<unknown>(), input, signal};
+    requests.push(request);
+    return request.promise;
+  });
+  const controller = new FilterController(filtered.filters);
+  const regularOptions = (search: string) => s.queryOptions('entry', ...regular.operation, {search});
+  const filteredOptions = ({applied, page}: ReturnType<typeof controller.getSnapshot>) => {
+    const pageSize = filtered.pageSize!;
+    return s.queryOptions('entry', ...filtered.operation, filtered.toInput(applied, {page, offset: page * pageSize, pageSize}));
+  };
+  let previous = controller.getSnapshot();
+  const record = new QueryObserver(s.queryClient, regularOptions('  '));
+  const collection = new QueryObserver(s.queryClient, filteredOptions(previous));
+  const stopRecord = record.subscribe(() => {}), stopCollection = collection.subscribe(() => {});
+  const stopFilters = controller.subscribe(() => {
+    const next = controller.getSnapshot();
+    if (next.applied !== previous.applied || next.page !== previous.page) collection.setOptions(filteredOptions(next));
+    previous = next;
+  });
+  controller.resume();
+  try {
+    assert.deepEqual(requests.map(request => request.input), [{search: '', offset: 0}]);
+    assert.equal(record.getCurrentResult().isPending, true);
+    assert.equal(collection.getCurrentResult().isPending, true);
+    const first = {rows: ['First'], total: 1};
+    requests[0].resolve(first);
+    await flush();
+    assert.deepEqual(record.getCurrentResult().data, first);
+    assert.deepEqual(collection.getCurrentResult().data, first);
+    assert.equal(record.getCurrentResult().dataUpdatedAt, 1000);
+
+    record.setOptions(regularOptions('missing'));
+    assert.equal(record.getCurrentResult().data, undefined);
+    const missing = new Error('Uncached read failed');
+    requests[1].reject(missing);
+    await flush();
+    assert.equal(record.getCurrentResult().error, missing);
+    assert.equal(record.getCurrentResult().data, undefined);
+    assert.deepEqual(collection.getCurrentResult().data, first);
+
+    controller.set('search', 'obsolete');
+    t.mock.timers.tick(199);
+    assert.equal(requests.length, 2);
+    assert.deepEqual(collection.getCurrentResult().data, first);
+    t.mock.timers.tick(1);
+    assert.deepEqual(requests[2].input, {search: 'obsolete', offset: 0});
+    controller.set('search', 'latest');
+    controller.flush();
+    assert.deepEqual(requests[3].input, {search: 'latest', offset: 0});
+    assert.equal(requests[2].signal.aborted, true);
+
+    const latest = {rows: ['Latest'], total: 12};
+    requests[3].resolve(latest);
+    await flush();
+    requests[2].resolve({rows: ['Obsolete'], total: 99});
+    await flush();
+    assert.deepEqual(collection.getCurrentResult().data, latest);
+    assert.equal(collection.getCurrentResult().dataUpdatedAt, 1200);
+    assert.equal(record.getCurrentResult().error, missing);
+
+    controller.setPage(1);
+    assert.deepEqual(requests[4].input, {search: 'latest', offset: 10});
+    requests[4].resolve({rows: [], total: 12});
+    await flush();
+    assert.deepEqual(collection.getCurrentResult().data, {rows: [], total: 12});
+    const refresh = collection.refetch();
+    assert.deepEqual(collection.getCurrentResult().data, {rows: [], total: 12});
+    requests[5].reject(new Error('Page refresh failed'));
+    await refresh;
+    assert.equal(collection.getCurrentResult().isRefetchError, true);
+    assert.deepEqual(collection.getCurrentResult().data, {rows: [], total: 12});
+  } finally {
+    controller.suspend();
+    stopFilters(); stopCollection(); stopRecord(); s.dispose();
+  }
+});
+
+const selectionContract=defineContract('SELECTION',{
+  get:operation(z.strictObject({search:z.string().trim().min(2,'Enter at least two characters.')}),z.string()),
+});
+const selectedRecord=defineQuery({operation:[selectionContract,'get'],label:'Record'});
+const selectedRows=defineQuery({operation:[selectionContract,'get'],label:'Rows',
+  filters:{search:text({label:'Search',default:'all'})},toInput:({search})=>({search}),
+});
+function renderView(s:Session,View:()=>ReturnType<typeof h>){
+  return renderToStaticMarkup(h(InvocationQueryProvider,{session:s,
+    children:h(EntryQueryProvider,{entryId:'entry',children:h(View)}),
+  }));
+}
+const content=(query:DataQueryResult<string>)=>h(QueryContent<string>,{query,children:data=>h('button',null,data)});
+
+// REQ-QL-010/012: invalid raw input is a local error, not a failed read or a different key's data.
+test('invalid declared raw input renders inline; legacy reads still throw',async()=>{
+  const requests:unknown[]=[];
+  const s=session(async(_worker,_op,input)=>{requests.push(input);return 'Cached record';});
+  try{
+    await s.readClient('entry').call(selectionContract,'get',{search:'all'});
+    function View(){
+      const invalid=useDataQuery(selectedRecord,{search:' '});
+      const valid=useDataQuery(selectedRecord,{search:'  all  '});
+      assert.equal(invalid.data,undefined);
+      assert.equal(invalid.isInvalidInput,true);
+      assert.equal(invalid.isPending||invalid.isFetching||invalid.isSuccess,false);
+      invalid.refetch();
+      return h('main',null,h('section',{id:'invalid'},content(invalid)),h('section',{id:'valid'},content(valid)));
+    }
+    const markup=renderView(s,View);
+    assert.match(markup,/role="alert"[^>]*>Invalid selection for record\. Change the selection\./);
+    assert.match(markup,/Enter at least two characters/);
+    assert.match(markup,/id="valid"[^]*Cached record/);
+    assert.doesNotMatch(markup,/Retry/);
+    assert.throws(()=>renderView(s,()=>h('div',null,useWorkerQuery(selectionContract,'get',{search:' '}).data)),/Enter at least two characters/);
+    assert.throws(()=>s.readClient('entry').call(selectionContract,'get',{search:' '}),/Enter at least two characters/);
+    assert.deepEqual(requests,[{search:'all'}]);
+    assert.equal(s.diagnostics().queryCount,1);
+  }finally{s.dispose();}
+});
+
+// REQ-QL-011/012: a mapped filter that fails validation has no page request or Retry, but can be corrected.
+test('invalid applied filters keep recovery controls and gate pagination',async()=>{
+  const requests:unknown[]=[];
+  const s=session(async(_worker,_op,input)=>{requests.push(input);return 'All records';});
+  try{
+    const invalid=renderView(s,()=>{
+      const query=useDataQuery(selectedRows,{initialFilters:{search:'a'}});
+      assert.equal(query.appliedFilters.search,'a');
+      assert.equal(query.isInvalidInput,true);
+      assert.equal(query.isPending||query.isFetching||query.isSuccess,false);
+      query.setPage(1);
+      query.refetch();
+      return h('main',null,h(FilterBar<string,typeof selectedRows.filters>,{query}),content(query));
+    });
+    assert.match(invalid,/Invalid selection for rows\. Edit or reset the filters\./);
+    assert.match(invalid,/Reset filters/);
+    assert.doesNotMatch(invalid,/Retry|Loading rows/);
+    assert.deepEqual(requests,[]);
+    assert.equal(s.diagnostics().queryCount,0);
+
+    await s.readClient('entry').call(selectionContract,'get',{search:'all'});
+    const corrected=renderView(s,()=>content(useDataQuery(selectedRows)));
+    assert.match(corrected,/All records/);
+    assert.doesNotMatch(corrected,/role="alert"|data-previous-results/);
+    assert.deepEqual(requests,[{search:'all'}]);
+    assert.equal(s.diagnostics().queryCount,1);
+  }finally{s.dispose();}
+});
+
+test('invalid selection presents retained results as inert without removing Retry from read failures',()=>{
+  const retained:DataQueryResult<string>={
+    data:'Previous row',error:new Error('Input was rejected'),isPending:false,isFetching:false,isSuccess:false,
+    dataUpdatedAt:1000,isPreviousData:true,isDebouncing:false,isInvalidInput:true,label:'Rows',refetch:async()=>{},
+  };
+  const invalid=renderToStaticMarkup(content(retained));
+  assert.match(invalid,/Previous results are shown/);
+  assert.match(invalid,/Last successful check/);
+  assert.match(invalid,/<div[^>]*inert=""[^>]*data-previous-results="true"[^>]*><button>Previous row<\/button>/);
+  assert.doesNotMatch(invalid,/Retry/);
+  assert.match(renderToStaticMarkup(content({...retained,isInvalidInput:false})),/aria-label="Retry rows"/);
 });

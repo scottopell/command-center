@@ -75,6 +75,47 @@ Use `useWorkerMutation(contract, 'save')`; the shared layer rejects duplicate pe
 
 To inspect a Phoenix tool's input schema before authoring a pack, see [Phoenix tool discovery](docs/phoenix-discovery.md).
 
+## Shared data queries and filters
+
+Declare reads at module scope with `defineQuery` and call `useDataQuery` in the view. Regular and filtered queries share the validated worker inputs, invocation cache, cancellation, Back revalidation and mutation invalidation used by `useWorkerQuery`. Keep `useWorkerQuery` for existing views or when you need lower-level composition. Neither API gives authors separate cache or transport policy.
+
+```tsx
+import {defineQuery, useDataQuery, QueryContent, FilterBar, text, choice} from '@command-center/sdk/queries';
+
+const detailQuery = defineQuery({operation: [contract, 'get'], label: 'Record'});
+const listQuery = defineQuery({
+  operation: [contract, 'list'], label: 'Records', pageSize: 40,
+  filters: {
+    search: text({label: 'Search', maxLength: 500, initialFocus: true}),
+    status: choice({label: 'Status', default: 'open', options: [
+      {value: 'open', label: 'Open'}, {value: 'all', label: 'All'},
+    ]}),
+  },
+  toInput: (filters, page) => ({...filters, offset: page.offset}),
+});
+
+function Detail({id}: {id: string}) {
+  const query = useDataQuery(detailQuery, {id});
+  return <QueryContent query={query}>{record => <Record record={record} />}</QueryContent>;
+}
+
+function List({search}: {search: string}) {
+  const query = useDataQuery(listQuery, {initialFilters: {search}});
+  return <>
+    <FilterBar query={query} />
+    <QueryContent query={query}>
+      {data => <Rows data={data} page={query.resultPage} onPage={query.setPage} />}
+    </QueryContent>
+  </>;
+}
+```
+
+Regular reads take the operation input directly and never show results from another key. Filtered reads use `toInput(filters, {page, offset, pageSize})`; the page index starts at zero and `pageSize` defaults to 100. Render bounded page controls from the owner response. `FilterBar` renders labeled text, choice, toggle and date-range controls. Text edits appear immediately and apply after 200 ms or on Enter, never during incomplete composition. Discrete changes apply the full draft at once. Filter changes reset the page; Reset restores declared defaults, not invocation overrides. Covered views suspend pending text work and resume it on reveal. Retained Back preserves filters and paging; a fresh invocation starts from defaults or explicit `initialFilters`.
+
+Use `toggle({label, default})` for a checkbox and `dateRange({label, defaultDays: 7, days: [1, 7, 30]})` for relative presets and a custom date. Relative defaults are evaluated at initialization and Reset; invalid custom dates do not send a read. Choice options can come from owner results through `FilterBar`'s `options` prop. An optional pure `reduce(filters, change)` reconciles related fields before application. Workers still own filtering, facets, ordering and aggregation. Views own the successful-result layout.
+
+`QueryContent` shows loading, updating, failures and Retry. It can show an empty message when the declaration supplies an `empty` predicate. Failures with retained data show the last successful check time, which is not the owner's observation time. While a filtered selection is changing or its read fails, any results from the earlier selection are labeled previous and made inert. Keep their rows, summaries and actions together inside `QueryContent`, and use `resultFilters` and `resultPage` for labels that describe those results. `filters` is the draft; `appliedFilters` is the requested selection. If the mapped input fails validation, the view shows an error without sending a read or offering Retry. Edit or reset the filters to recover. Use `QueryStatus` for an independent section that renders its own results; it renders status only and does not make custom content inert.
+
 ## Datadog reads
 
 On a dedicated private host, a trusted pack's worker can use `ctx.datadog` when the operator has [approved Pup connections](README.md#optional-local-functions). Check for an absent client and pass an approved alias explicitly. Metrics use `connection(alias).metrics.query({ query, from, to })`. DDSQL uses `connection(alias).ddsql?.query({ query, from, to, rowLimit })`; `ddsql` is absent unless the operator enables it for that connection. Both take increasing absolute times in Unix seconds.
@@ -121,6 +162,8 @@ No native build or private npm install is needed for platform-provided dependenc
 ## Runtime updates and compatibility
 
 `apiEpoch` is the only compatibility declaration. CC supports one epoch across the SDK, native bridge and workers. SDK implementation changes within that epoch reach the next function launch and worker start automatically, without a pack rebuild or Apply. Open documents retain their selected immutable runtime and drafts. Cached runtime generations are reclaimed in the background after their last shell/document lease ends; process exit releases leases automatically. Ordinary source edits still require manual Apply. A build fingerprint records which SDK checked an artifact; a different fingerprint does not block it.
+
+The shared data-query exports are additive in epoch 1. Installed packs that use `useWorkerQuery` still work without rebuilding. To adopt `defineQuery`, `useDataQuery` or the new controls, update the CommandCenter host before checking, building or activating the changed pack. Older epoch-1 hosts do not supply these exports; the epoch and build fingerprint do not enforce a minimum host version.
 
 For a breaking API change, bump the epoch and update your functions together. Run pack check/test against the new SDK. A missing or mismatched epoch gives Update required; that pack's workers are not imported, while its registration, installed code and saved data remain. Other compatible packs continue to work. A breaking host upgrade restarts the app and drains worker requests through normal service replacement; it does not preserve old UI instances or migrate stored data automatically.
 

@@ -1,0 +1,297 @@
+import assert from 'node:assert/strict';
+import {until} from './query-views-driver.mjs';
+
+async function expectText(locator,text) {
+  await until(async()=>text.test((await locator.textContent())??''),String(text));
+}
+
+export async function checkQueryViews({launch,hold,rpc,messages,requests}) {
+  const firstRead=hold(r=>r.operation==='list');
+  const first=await launch(),{page}=first;
+  const list=page.getByRole('region',{name:'Fixture list'}),sibling=page.getByRole('region',{name:'Independent fixture'});
+  const search=page.getByRole('searchbox',{name:'Search rows'}),scope=page.getByLabel('Scope'),closed=page.getByRole('checkbox',{name:'Include closed'});
+  const range=page.getByLabel('Time range'),content=list.locator('.cc-query-content');
+  const row=list.locator('[data-fixture-row="0"]'),summary=list.locator('[data-fixture-summary]');
+  const report=()=>first.host('diagnostics');
+  const cdp=await page.context().newCDPSession(page);
+  await cdp.send('Accessibility.enable');
+  const hasAccessibleButton=async name=>(await cdp.send('Accessibility.getFullAXTree')).nodes.some(node=>!node.ignored&&node.role?.value==='button'&&node.name?.value===name);
+  const loaded=async(key,offset=0)=>{
+    await until(async()=>{
+      const state=await content.evaluateAll(nodes=>nodes.map(block=>({inert:block.inert,busy:block.getAttribute('aria-busy'),summary:block.querySelector('[data-fixture-summary]')?.textContent,rows:[...block.querySelectorAll('[data-fixture-row]')].map(row=>row.textContent)})));
+      return state.length===1&&!state[0].inert&&state[0].busy==='false'&&state[0].summary===`Summary: ${key}`&&state[0].rows.join('|')===`Row ${offset+1}: ${key}|Row ${offset+2}: ${key}`;
+    },`matching rows and summary for ${key}`);
+  };
+  const assertInput=(transfer,{search='',scope='open',includeClosed=false,days=7,page=0}={})=>{
+    const {range,...input}=transfer.input;
+    assert.deepEqual(input,{search,scope,includeClosed,page,offset:page*2,pageSize:2});
+    assert.equal(range.days,days);
+    assert.match(range.since,/^\d{4}-\d\d-\d\dT.*Z$/);
+  };
+
+  const seed=await firstRead.received();
+  assertInput(seed);
+  assert.equal(seed.reply.ok,true);
+  await list.getByText('Loading fixture rows…',{exact:true}).waitFor();
+  assert.equal(await content.count(),0);
+  assert(await search.evaluate(input=>input===document.activeElement));
+  await sibling.getByText('Independent: first',{exact:true}).waitFor();
+  firstRead.release();
+  await loaded('default / open / open-only / 7d / page 1');
+  console.log('PASS initial loading, frame readiness/focus before list delivery, independent ready section');
+
+  const next=hold(r=>r.operation==='list'&&r.input.page===1);
+  await list.getByRole('button',{name:'Next page'}).click();
+  assertInput(await next.received(),{page:1});
+  await list.getByText(/Updating fixture rows.*Previous results are shown/).waitFor();
+  assert.equal(await content.getAttribute('aria-busy'),'true');
+  assert(await content.evaluate(block=>block.inert));
+  assert.equal(await summary.textContent(),'Summary: default / open / open-only / 7d / page 1');
+  const oldRow='Row 1: default / open / open-only / 7d / page 1';
+  assert.equal(await row.textContent(),oldRow);
+  assert(!await hasAccessibleButton(oldRow),'retained row must leave the Chromium accessibility tree');
+  const before=messages.filter(message=>message.kind==='entryRequest').length;
+  const box=await row.boundingBox();
+  assert(box&&box.width>0&&box.height>0,'retained row must still have a rendered box');
+  const x=box.x+box.width/2,y=box.y+box.height/2;
+  assert.equal(await row.evaluate((button,{x,y})=>button.contains(document.elementFromPoint(x,y)),{x,y}),false);
+  await page.mouse.click(x,y);
+  await row.evaluate(button=>button.focus());
+  assert.equal(await row.evaluate(button=>button===document.activeElement),false);
+  await search.focus();
+  let traversedList=false;
+  for(let i=0;i<12;i++) {
+    await page.keyboard.press('Tab');
+    const active=await page.evaluate(()=>({inRetained:!!document.activeElement?.closest('.cc-query-content[inert]'),name:document.activeElement?.textContent}));
+    assert.equal(active.inRetained,false);
+    if(active.name==='Change independent selection')traversedList=true;
+  }
+  assert(traversedList,'Tab should traverse to the next live section, not stop at retained content');
+  assert.equal(messages.filter(message=>message.kind==='entryRequest').length,before);
+  assert.equal((await report()).depth,1);
+  next.release();
+  await loaded('default / open / open-only / 7d / page 2',2);
+  const liveRow='Row 3: default / open / open-only / 7d / page 2';
+  assert(await hasAccessibleButton(liveRow));
+  await cdp.detach();
+  await row.click();
+  await first.waitReady('entry-1');
+  await page.getByRole('heading',{name:liveRow}).waitFor();
+  const rootSearch=page.locator('[data-entry-id="root"] input[type="search"]');
+  const retainedNode=await rootSearch.elementHandle();
+  assert(await rootSearch.evaluate(input=>input.closest('.entry-viewport').inert&&!input.getClientRects().length));
+  const readmitted=hold(r=>r.operation==='list'&&r.input.page===1&&r.entryId==='root');
+  await first.host('back');
+  await first.waitReady('root');
+  assert(await retainedNode.evaluate(input=>input===document.querySelector('[data-entry-id="root"] input[type="search"]')));
+  await retainedNode.dispose();
+  assertInput(await readmitted.received(),{page:1});
+  await list.getByText('Updating fixture rows…',{exact:true}).waitFor();
+  assert.equal(await row.textContent(),liveRow);
+  assert.equal(await content.evaluate(block=>block.inert),false,'same-key rows stay interactive during revalidation');
+  readmitted.release();
+  await loaded('default / open / open-only / 7d / page 2',2);
+  console.log('PASS retained prior page is visible but inert to hit testing, pointer, Tab, focus and accessibility; Back re-admits the same root and refreshes its selected page');
+
+  // Freeze only the typing test so timing assertions do not depend on CPU load. Real frame readiness and physical inert checks above use the browser clock.
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now()+1000);
+  const count=()=>requests.filter(request=>request.operation==='list').length;
+  const beforeTyping=count(),typed=hold(r=>r.operation==='list'&&r.input.search==='needle');
+  await search.fill('need');
+  assert.equal(await search.inputValue(),'need');
+  await list.getByText(/Waiting for typing to finish.*Previous results are shown/).waitFor();
+  assert(await content.evaluate(block=>block.inert));
+  await page.clock.runFor(150);
+  await search.fill('needle');
+  await page.clock.runFor(199);
+  assert.equal(count(),beforeTyping);
+  await page.clock.runFor(1);
+  assertInput(await typed.received(),{search:'needle'});
+  assert.equal(count(),beforeTyping+1);
+  typed.release();
+  await page.clock.resume();
+  await loaded('needle / open / open-only / 7d / page 1');
+
+  await page.clock.pauseAt(await page.evaluate(()=>Date.now()+1000));
+  const joint=hold(r=>r.operation==='list'&&r.input.search==='joint');
+  const beforeJoint=count();
+  await search.fill('joint');
+  await scope.selectOption('all');
+  assert(await closed.isChecked());
+  assertInput(await joint.received(),{search:'joint',scope:'all',includeClosed:true});
+  await page.clock.runFor(250);
+  assert.equal(count(),beforeJoint+1);
+  joint.release();
+  await page.clock.resume();
+  await loaded('joint / all / closed / 7d / page 1');
+  const unchecked=hold(r=>r.operation==='list'&&!r.input.includeClosed);
+  await closed.uncheck();
+  assertInput(await unchecked.received(),{search:'joint',scope:'all'});
+  unchecked.release();
+  await loaded('joint / all / open-only / 7d / page 1');
+
+  const date=hold(r=>r.operation==='list'&&r.input.range.days===30);
+  await range.selectOption('30');
+  assertInput(await date.received(),{search:'joint',scope:'all',days:30});
+  date.release();
+  await loaded('joint / all / open-only / 30d / page 1');
+  const custom=hold(r=>r.operation==='list'&&r.input.range.days===null);
+  await range.selectOption('custom');
+  assertInput(await custom.received(),{search:'joint',scope:'all',days:null});
+  custom.release();
+  const chosen=hold(r=>r.operation==='list'&&r.input.range.since.startsWith('2024-02-29'));
+  const since=page.locator('input[type="date"]');
+  await since.fill('2024-02-29');
+  assert.equal((await chosen.received()).input.range.since,'2024-02-29T00:00:00.000Z');
+  chosen.release();
+  await loaded('joint / all / open-only / 2024-02-29 / page 1');
+  console.log('PASS 200 ms text debounce, atomic choice/reducer/pending draft update, toggle and relative/custom dates');
+
+  await list.getByRole('button',{name:'Next page'}).click();
+  await loaded('joint / all / open-only / 2024-02-29 / page 2',2);
+  const alert=list.getByRole('alert');
+  const dateInvalid=/Invalid selection for fixture rows\. Edit or reset the filters\. Previous results are shown\. Enter a valid date\./;
+  await page.clock.pauseAt(await page.evaluate(()=>Date.now()+1000));
+  const beforeDateDraft=count();
+  await since.fill('');
+  await expectText(alert,dateInvalid);
+  assert.equal(await since.inputValue(),'');
+  assert.equal(await since.getAttribute('aria-invalid'),'true');
+  assert.equal(await alert.getByRole('button',{name:'Retry fixture rows'}).count(),0);
+  assert(await content.evaluate(block=>block.inert));
+  assert.equal(await row.textContent(),'Row 3: joint / all / open-only / 2024-02-29 / page 2');
+  assert.equal(count(),beforeDateDraft);
+
+  await search.fill('date edit');
+  await closed.check();
+  await search.press('Enter');
+  await page.clock.runFor(250);
+  assert.equal(await search.inputValue(),'date edit');
+  assert(await closed.isChecked());
+  assert.equal(await since.inputValue(),'');
+  await expectText(alert,dateInvalid);
+  assert(await content.evaluate(block=>block.inert));
+  assert.equal(await summary.textContent(),'Summary: joint / all / open-only / 2024-02-29 / page 2');
+  assert.equal(count(),beforeDateDraft,'invalid date must block both the discrete edit and text application');
+
+  const completedDate=hold(r=>r.operation==='list'&&r.input.range.since==='2024-03-01T00:00:00.000Z');
+  await since.fill('2024-03-01');
+  assertInput(await completedDate.received(),{search:'date edit',scope:'all',includeClosed:true,days:null,page:0});
+  await page.clock.runFor(250);
+  assert.equal(count(),beforeDateDraft+1,'correcting the date must publish exactly one combined read');
+  completedDate.release();
+  await page.clock.resume();
+  await loaded('date edit / all / closed / 2024-03-01 / page 1');
+  assert.equal(await alert.count(),0);
+  assert.equal(await since.getAttribute('aria-invalid'),null);
+  console.log('PASS cleared custom date keeps the last page inert without Retry or RPC; correction applies all drafts once at page zero');
+
+  const other=hold(r=>r.operation==='independent'&&r.input.key==='second');
+  await sibling.getByRole('button',{name:'Change independent selection'}).click();
+  assert.equal((await other.received()).reply.ok,true);
+  await sibling.getByText('Loading independent section…',{exact:true}).waitFor();
+  assert.equal(await sibling.locator('.cc-query-content').count(),0,'regular read must not retain another key');
+  assert.equal(await summary.textContent(),'Summary: date edit / all / closed / 2024-03-01 / page 1');
+  other.release();
+  await sibling.getByText('Independent: second',{exact:true}).waitFor();
+
+  const beforeInvalid=count();
+  await search.fill('invalid');
+  await search.press('Enter');
+  await expectText(alert,/Invalid selection for fixture rows\. Edit or reset the filters\. Previous results are shown\./);
+  assert.equal(await alert.getByRole('button',{name:'Retry fixture rows'}).count(),0);
+  assert(await content.evaluate(block=>block.inert));
+  assert.equal(await summary.textContent(),'Summary: date edit / all / closed / 2024-03-01 / page 1');
+  await sibling.getByText('Independent: second',{exact:true}).waitFor();
+  assert.equal(count(),beforeInvalid,'invalid mapped selection must not reach the worker');
+  const valid=hold(r=>r.operation==='list'&&r.input.search==='valid');
+  await search.fill('valid');
+  await search.press('Enter');
+  const corrected=await valid.received();
+  assert.equal(corrected.input.offset,0);
+  assert.equal(corrected.reply.ok,true);
+  assert.equal(count(),beforeInvalid+1);
+  valid.release();
+  await loaded('valid / all / closed / 2024-03-01 / page 1');
+  assert.equal(await alert.count(),0);
+  console.log('PASS invalid mapped selection retains inert rows without an RPC or Retry; correcting it reads and restores live rows');
+
+  const failing=hold(r=>r.operation==='list'&&r.input.search==='retry');
+  await search.fill('retry');
+  await search.press('Enter');
+  const failure=await failing.received();
+  assert.deepEqual(failure.reply,{ok:false,error:{code:'fixture_failure',message:'Synthetic list failure.'}});
+  failing.release();
+  await expectText(alert,/Could not load the selected fixture rows\. Previous results are shown\. Synthetic list failure\. Last successful check: /);
+  assert.equal(await content.getAttribute('aria-busy'),'false');
+  assert(await content.evaluate(block=>block.inert));
+  assert.equal(await summary.textContent(),'Summary: valid / all / closed / 2024-03-01 / page 1');
+  await sibling.getByText('Independent: second',{exact:true}).waitFor();
+  assert.deepEqual(await rpc('recover',{}),{ok:true,result:{recovered:true}});
+  assert.equal(requests.filter(r=>r.operation==='list'&&r.input.search==='retry').length,1);
+  const retry=hold(r=>r.operation==='list'&&r.input.search==='retry');
+  await alert.getByRole('button',{name:'Retry fixture rows'}).click();
+  const retried=await retry.received();
+  assert.deepEqual(retried.input,failure.input);
+  assert.equal(retried.reply.ok,true);
+  retry.release();
+  await loaded('retry / all / closed / 2024-03-01 / page 1');
+  assert.equal(await alert.count(),0);
+  await search.fill('empty');
+  await search.press('Enter');
+  await list.getByText('No synthetic rows.',{exact:true}).waitFor();
+  assert.equal(await row.count(),0);
+  console.log('PASS independent regular reads, genuine selected-key error with inert rows and last check, explicit exact-key Retry, empty view');
+
+  await page.getByRole('button',{name:'Reset filters'}).click();
+  assert.equal(await search.inputValue(),'');
+  assert.equal(await scope.inputValue(),'open');
+  assert.equal(await closed.isChecked(),false);
+  assert.equal(await range.inputValue(),'7');
+  assert.equal(await since.count(),0);
+  await loaded('default / open / open-only / 7d / page 1');
+  assert((await report()).queryCount>2);
+
+  await search.fill('old invocation');
+  await search.press('Enter');
+  await loaded('old invocation / open / open-only / 7d / page 1');
+  await first.dispose();
+  assert.equal(await page.locator('#root > *').count(),0);
+  assert.equal((await report()).queryCount,0);
+  const freshRead=hold(r=>r.operation==='list');
+  const fresh=await launch('fresh tail');
+  const freshTransfer=await freshRead.received();
+  assert.equal(freshTransfer.invocation,fresh.id);
+  assertInput(freshTransfer,{search:'fresh tail'});
+  await fresh.page.getByText('Loading fixture rows…',{exact:true}).waitFor();
+  assert.equal(await fresh.page.locator('[data-fixture-row]').count(),0);
+  assert.equal(await fresh.page.getByRole('searchbox',{name:'Search rows'}).inputValue(),'fresh tail');
+  freshRead.release();
+  await fresh.page.getByText('Summary: fresh tail / open / open-only / 7d / page 1',{exact:true}).waitFor();
+  await fresh.page.getByRole('button',{name:'Reset filters'}).click();
+  await fresh.page.getByText('Summary: default / open / open-only / 7d / page 1',{exact:true}).waitFor();
+  assert.equal(await fresh.page.getByRole('searchbox',{name:'Search rows'}).inputValue(),'');
+  console.log('PASS reset to declared defaults and fresh document/cache/draft with invocation tail');
+}
+
+export async function checkNotes({launch,hold,requests}) {
+  const initial=hold(r=>r.operation==='read');
+  const first=await launch(),{page}=first;
+  assert.deepEqual((await initial.received()).reply,{ok:true,result:[]});
+  await page.getByText('Reading notes…',{exact:true}).waitFor();
+  const draft=page.getByRole('textbox',{name:'Note'});
+  assert(await draft.evaluate(input=>input===document.activeElement));
+  initial.release();
+  await page.getByText('Reading notes…',{exact:true}).waitFor({state:'hidden'});
+  await draft.fill('Offline synthetic note');
+  await page.getByRole('button',{name:'Save note'}).click();
+  await page.getByText('Offline synthetic note',{exact:true}).waitFor();
+  await until(async()=>await draft.inputValue()==='','NOTES clears submitted text');
+  const fresh=await launch();
+  await fresh.page.getByText('Offline synthetic note',{exact:true}).waitFor();
+  assert.equal(await fresh.page.getByRole('textbox',{name:'Note'}).inputValue(),'');
+  assert.equal(requests.filter(r=>r.operation==='save').length,1);
+  assert(requests.some(r=>r.operation==='read'&&r.invocation===fresh.id));
+  console.log('PASS NOTES initial loading, worker write and automatic read refresh, fresh invocation reads isolated saved note');
+}

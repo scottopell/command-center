@@ -1200,6 +1200,67 @@
       ]
     },
     {
+      "id": "REQ-QL-010",
+      "title": "Declare regular and controlled reads uniformly",
+      "feature": "query-layer",
+      "code": [
+        "packages/sdk/src/queries.tsx",
+        "packages/sdk/src/query-session.tsx",
+        "packages/sdk/src/query-views.tsx",
+        "packages/packs/src/source-check.ts"
+      ],
+      "tests": [
+        "tests/types.tsx",
+        "tests/boundaries.test.ts",
+        "tests/query-layer.test.ts",
+        "tests/fixtures/query-views-renderer.mjs",
+        "scripts/test-data-query-browser.mjs"
+      ]
+    },
+    {
+      "id": "REQ-QL-011",
+      "title": "Own filter application and retention",
+      "feature": "query-layer",
+      "code": [
+        "packages/sdk/src/filters.ts",
+        "packages/sdk/src/query-views.tsx"
+      ],
+      "tests": [
+        "tests/data-queries.test.ts",
+        "tests/fixtures/query-views-renderer.mjs",
+        "scripts/test-data-query-browser.mjs"
+      ]
+    },
+    {
+      "id": "REQ-QL-012",
+      "title": "Present query outcomes consistently",
+      "feature": "query-layer",
+      "code": [
+        "packages/sdk/src/query-views.tsx",
+        "packages/sdk/src/style.css"
+      ],
+      "tests": [
+        "tests/fixtures/query-views-renderer.mjs",
+        "scripts/test-data-query-browser.mjs"
+      ]
+    },
+    {
+      "id": "REQ-QL-013",
+      "title": "Render consistent filter controls",
+      "feature": "query-layer",
+      "code": [
+        "packages/sdk/src/filters.ts",
+        "packages/sdk/src/query-views.tsx",
+        "packages/sdk/src/style.css"
+      ],
+      "tests": [
+        "tests/types.tsx",
+        "tests/data-queries.test.ts",
+        "tests/fixtures/query-views-renderer.mjs",
+        "scripts/test-data-query-browser.mjs"
+      ]
+    },
+    {
       "id": "REQ-FF-010",
       "title": "Enforce supported application-data access",
       "feature": "function-framework",

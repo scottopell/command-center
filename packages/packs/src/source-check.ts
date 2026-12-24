@@ -19,7 +19,7 @@ export function inspectFunction(source,file='function.tsx') {
       if(!(declarations.flags&ts.NodeFlags.Const))fail(statement,'Module state must not use let or var');
       for(const d of declarations.declarations) {
         const init=d.initializer;
-        const definition=init&&ts.isCallExpression(init)&&ts.isIdentifier(init.expression)&&['defineFunction','defineScreen','defineScreens'].includes(init.expression.text);
+        const definition=init&&ts.isCallExpression(init)&&ts.isIdentifier(init.expression)&&['defineFunction','defineScreen','defineScreens','defineQuery'].includes(init.expression.text);
         const frozen=init&&ts.isCallExpression(init)&&init.expression.getText(ast)==='Object.freeze'&&init.arguments.length===1&&literal(init.arguments[0]);
         if(!definition&&!frozen&&mutableInitializer(init))fail(d,'Keep invocation data inside resolve/View; module constants must be primitives or frozen literal metadata');
       }

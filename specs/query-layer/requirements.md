@@ -2,7 +2,7 @@
 
 ## User story
 
-As a function author, I need shared query lifecycle and mutation outcomes so views stay coherent across Back without app-specific cache or transport code.
+As a function author, I need shared query lifecycle, filter controls and result states so views stay coherent across Back without app-specific cache, transport or filter timing code.
 
 ## Requirements
 
@@ -75,3 +75,35 @@ Relaunch SHALL start a fresh UI and query client without waiting for already-adm
 THE SYSTEM SHALL use bounded single-page owner reads, finite transport response/time limits and deduplicated query work. Infinite scrolling SHALL NOT be part of this query contract. UI query and mutation transport retries SHALL be disabled; owner-internal safe retries remain governed by the worker contract. Conformance SHALL cover cache retention beyond five minutes of inactivity, cancelled/late reads, write completion after entry pop, unknown resubmit refusal, cancel/relaunch races and refresh failures.
 
 **Rationale:** Query defaults and async boundaries must support retained navigation predictably.
+
+---
+
+### REQ-QL-010: Declare regular and controlled reads uniformly
+
+THE SYSTEM SHALL provide typed query declarations and one hook for regular parameterized reads and reads controlled by operator filters. Both SHALL use the same invocation cache, validated worker inputs, cancellation, Back revalidation and mutation invalidation as `useWorkerQuery`, which SHALL remain supported. A declared selection with invalid input SHALL NOT dispatch a read; the view SHALL be able to correct the selection without remounting. Declarations SHALL NOT grant authors transport retry, polling, cache lifetime or cross-key delivery overrides.
+
+**Rationale:** Both kinds of views can adopt shared behavior without changing how reads reach the worker.
+
+---
+
+### REQ-QL-011: Own filter application and retention
+
+WHEN a view declares operator filters, THE SYSTEM SHALL own immediate draft updates, a common text-input debounce, explicit text submission, immediate discrete changes, atomic Reset to declared defaults and page reset when filters apply. Discrete changes SHALL apply the whole draft; incomplete text composition SHALL NOT submit. Domain-declared dependencies SHALL apply atomically before a read. Filters and page selection SHALL survive retained Back; a fresh invocation SHALL use defaults or explicit initial values without implicit cross-launch persistence. Covered or unmounted views SHALL suspend pending debounce work; retained views SHALL resume unapplied drafts on reveal.
+
+**Rationale:** Equivalent controls behave predictably without each function implementing timers and filter state transitions.
+
+---
+
+### REQ-QL-012: Present query outcomes consistently
+
+THE SYSTEM SHALL provide shared initial loading, updating, uncached error, retained-data warning, explicit Retry and optional empty-result presentation for regular and filtered queries. Retained-data failures SHALL show the last successful check time, distinct from owner observation time. Regular reads SHALL NOT display data for another key. When filters or paging identify a different selection from retained results, the shared content view SHALL label those results as previous and make their content inert until matching results arrive. Rows and summaries from one response SHALL change together. Independent sections SHALL be able to present their own query state without suppressing successful sibling content.
+
+**Rationale:** Operators can see which selection produced the displayed data and recover from a partial failure without losing useful content.
+
+---
+
+### REQ-QL-013: Render consistent filter controls
+
+THE SYSTEM SHALL render accessible, wrapping filter bars from typed text, choice, toggle and date-range declarations, including Reset and active-filter indication. Functions MAY supply owner-derived choices and pure domain reducers. Functions and their workers SHALL retain ownership of filtering, summary calculation, available facets and successful-result layouts. An invalid custom date SHALL block reads for the whole draft, including changes to other filters, until the operator corrects it or resets the filters. Relative date-range defaults SHALL be evaluated at initialization and Reset rather than on every render.
+
+**Rationale:** CC owns how controls behave without replacing application rules or introducing a generic filtering language.
