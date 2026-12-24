@@ -3,3 +3,6 @@
 html,body,#root{height:100%;overflow:hidden}.entry-viewport{height:100%;overflow:auto;overflow-anchor:none}.entry-loading{padding:30px;color:#f4b632}.entry-notice{position:sticky;top:0;z-index:2;padding:7px 12px;background:#362915;color:#f4c56c;border-bottom:1px solid #b58128}
 
 .notice{padding:9px 12px;background:#231d12;border-left:3px solid #dca343;color:#e7c792}
+
+/* REQ-QL-012/013: host-owned query states and accessible wrapping controls. */
+.cc-filter-bar{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;margin:0 0 14px}.cc-filter-bar>label{flex:1 1 145px;max-width:280px;min-width:0}.cc-filter-bar>label:has(input[type=search]){flex-grow:2;max-width:520px}.cc-filter-bar select,.cc-filter-bar input{display:block;margin-top:5px}.cc-filter-bar>.cc-filter-toggle{display:flex;flex:0 0 auto;align-items:center;gap:7px;color:inherit;min-height:31px}.cc-filter-toggle input[type=checkbox]{width:auto;margin:0}.cc-filter-reset,.cc-filter-active{align-self:flex-end;margin-bottom:7px;white-space:nowrap}.cc-filter-bar small{display:block;margin:4px 0 0}.cc-query-status:empty{display:none}.cc-query-status p{margin:8px 0}.cc-query-error{color:#ffb2a6;border-left:2px solid #ee755a;padding:6px 10px}.cc-query-content[data-previous-results]{opacity:.65}.cc-query-content{min-width:0}

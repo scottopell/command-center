@@ -1,0 +1,15 @@
+{
+  "id": "fixture.query-views",
+  "apiEpoch": 1,
+  "functions": [
+    {
+      "id": "query-views",
+      "mnemonic": "QVIEW",
+      "title": "Synthetic query views",
+      "ui": "ui.tsx",
+      "uiExport": "queryViews",
+      "worker": "worker.ts",
+      "workerExport": "queryViewsWorker"
+    }
+  ]
+}

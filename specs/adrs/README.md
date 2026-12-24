@@ -26,6 +26,7 @@ All feature specs share this one chain. Accepted records explain agreed decision
 | [ADR-020](020_host-runtime-and-api-epoch.md) | Accepted | Host-provided SDK/React runtime and a single compatibility epoch |
 | [ADR-021](021_runtime-cache-reclamation.md) | Accepted | OS-managed runtime leases and background cache reclamation |
 | [ADR-022](022_agent-pack-control-and-installation-effects.md) | Accepted | Agent CLI and installation-driven host lifecycle effects |
+| [ADR-031](031_framework-owned-data-query-views.md) | Accepted | Shared query declarations, filter behavior and result states over invocation queries |
 
 ## Task routing
 
@@ -34,7 +35,7 @@ All feature specs share this one chain. Accepted records explain agreed decision
 - Transition readiness and SLO eligibility: ADR-017, ADR-019 (replaces ADR-017's fallback and unconditional budget).
 - Worker transport, storage and startup: ADR-001, ADR-003, ADR-009.
 - DRQS domain behavior: ADR-006, ADR-014.
-- Retained Back and query integration: ADR-011.
+- Retained Back and query lifecycle: ADR-011. Query declarations, filters and result states: ADR-031.
 - Selection copying and sibling traversal: ADR-012.
 
 ## Dependencies
