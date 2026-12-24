@@ -24,13 +24,15 @@ export function createDispatcher(store:Store,additional:Record<string,DefinedWor
    }
  }
  store.migrateLegacyNamespace('DRQS',systemNamespace('drqs'));store.migrateLegacyNamespace('HOST',systemNamespace('host'));
- const dispatch=async(raw:unknown):Promise<unknown>=>{
+ const dispatch=async(raw:unknown,phoenix?:WorkerContext['phoenix']):Promise<unknown>=>{
    const request=envelopeSchema.parse(raw),registered=Object.hasOwn(workers,request.function)?workers[request.function]:undefined;
    const contract=registered&&Object.hasOwn(registered.worker.definition,request.operation)?registered.worker.definition[request.operation]:undefined;
    if(!registered||!contract)throw new AppError('not_found','Unknown function or operation');
    const input=contract.input.parse(request.input),handler=(registered.worker.handlers as Record<string,(ctx:WorkerContext,input:any)=>Promise<unknown>>)[request.operation];let committed=false;
    let result:unknown;
-   try{result=await handler({kv:store.scoped(registered.namespace,()=>{committed=true;})},input);}
+   const context:WorkerContext={kv:store.scoped(registered.namespace,()=>{committed=true;})};
+   if(phoenix)context.phoenix=phoenix;
+   try{result=await handler(context,input);}
    catch(error){if(committed)throw new AppError('outcome_unknown','The operation committed but its result could not be confirmed. Inspect records before retrying.');throw error;}
    try{
      const output=contract.output.parse(result),encoded=JSON.stringify(output);

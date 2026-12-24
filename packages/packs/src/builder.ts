@@ -1,9 +1,12 @@
 import {inspectFunction} from './source-check.ts';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import {tmpdir} from 'node:os';
 import {fileURLToPath,pathToFileURL} from 'node:url';
+import {isDeepStrictEqual} from 'node:util';
 import {createHash} from 'node:crypto';
 import {run} from './process.ts';
+import {privateArtifact} from './private-artifact.ts';
 import {build} from 'esbuild';
 import ts from 'typescript';
 import {parsePackManifest,type PackArtifact} from './manifest.ts';
@@ -66,14 +69,25 @@ function checkSource(file:string,source:string){
   visit(ast);if(file.endsWith('.tsx'))errors.push(...inspectFunction(source,file));if(errors.length)throw new Error(`${file}: ${[...new Set(errors)].join('; ')}`);
 }
 
-export async function buildPack(source:string,builds:string,toolchain:string,tests=false):Promise<PackArtifact>{
-  source=path.resolve(source);builds=path.resolve(builds);toolchain=path.resolve(toolchain);await fs.mkdir(builds,{recursive:true});
-  const temporary=await fs.mkdtemp(path.join(builds,'.staging-'));const root=path.join(temporary,'source'),out=path.join(temporary,'artifact');
+export async function buildPack(source:string,builds:string,toolchain:string,tests=false,trustedPackId?:string):Promise<PackArtifact & {integrity?:string}>{
+  builds=path.resolve(builds);toolchain=path.resolve(toolchain);
+  const canonicalSource=await fs.realpath(path.resolve(source));
+  const privateBuild=trustedPackId!==undefined;
+  if(privateBuild&&canonicalSource!==source)throw new Error('Private pack source no longer matches the trusted folder');
+  // Snapshot and compile outside the host data directory; only publish the checked artifact.
+  const temporary=await fs.mkdtemp(path.join(await fs.realpath(tmpdir()),'cc-pack-'));const root=path.join(temporary,'source'),out=path.join(temporary,'artifact');
   try{
-    const digest=await snapshot(await fs.realpath(source),root),manifest=parsePackManifest(JSON.parse(await fs.readFile(path.join(root,'command-center.json'),'utf8')));
+    const digest=await snapshot(canonicalSource,root),manifest=parsePackManifest(JSON.parse(await fs.readFile(path.join(root,'command-center.json'),'utf8')));
+    if(privateBuild){
+      if(await fs.realpath(source)!==canonicalSource)throw new Error('Private pack source no longer matches the trusted folder');
+      if(manifest.id!==trustedPackId)throw new Error('Private pack snapshot does not have the trusted ID');
+    }else if(manifest.functions.some(f=>f.mcpReads!==undefined))throw new Error('Pack declares mcpReads, which require a private tools host');
     const runtime=JSON.parse(await fs.readFile(path.join(toolchain,'runtime/runtime.json'),'utf8'));
     if(epochError(runtime.apiEpoch))throw new Error('Host compiler/runtime epoch mismatch. Reinstall CommandCenter.');
-    const toolchainId=await fs.readFile(path.join(toolchain,'identity'),'utf8');const revision=createHash('sha256').update(digest).update(toolchainId).digest('hex');
+    const toolchainId=await fs.readFile(path.join(toolchain,'identity'),'utf8'),hash=createHash('sha256').update(digest).update(toolchainId);
+    // A normal build of identical inputs is not a private artifact.
+    if(privateBuild)hash.update('\0private-pack\0').update(canonicalSource);
+    const revision=hash.digest('hex');
     const final=path.join(builds,revision);
     await installDependencies(root,toolchain);await fs.mkdir(out,{recursive:true});
     const assetsDeclaration=path.join(root,'.cc-assets.d.ts');await fs.writeFile(assetsDeclaration,"declare module '*.css' {}\ndeclare module '*.svg' {const url:string;export default url;}\ndeclare module '*.png' {const url:string;export default url;}\n");
@@ -105,11 +119,33 @@ export async function buildPack(source:string,builds:string,toolchain:string,tes
     await compile(workerEntry,path.join(out,'worker.mjs'),'node');
     for(const asset of manifest.assets){const from=path.join(root,asset),to=path.join(out,asset);if(['artifact.json','worker.mjs','functions'].includes(asset.split('/')[0]))throw new Error(`Asset path ${asset} conflicts with installed code`);await fs.cp(from,to,{recursive:true});}
     const probe=`const m=await import(${JSON.stringify(pathToFileURL(path.join(out,'worker.mjs')).href)});const workers=m.createWorkers();let result={};for(const [name,w]of Object.entries(workers)){if(w.name!==name)throw Error('Worker mnemonic differs from manifest');result[name]={};for(const [op,d]of Object.entries(w.definition)){if(typeof w.handlers[op]!=='function'||typeof d.mutating!=='boolean'||typeof d.input?.parse!=='function'||typeof d.output?.parse!=='function')throw Error('Invalid worker contract');result[name][op]=d.mutating;}}console.log(JSON.stringify(result));`;
-    const metadata=JSON.parse((await run(process.execPath,['--import',path.join(toolchain,'runtime/loader.mjs'),'--input-type=module','-e',probe],{timeout:10000})).trim().split('\n').at(-1)!);
-    const artifact:PackArtifact={id:manifest.id,apiEpoch:manifest.apiEpoch,checkedWith:runtime.fingerprint,revision,worker:'worker.mjs',localSourceOrigins:manifest.localSourceOrigins,functions:manifest.functions.map(f=>({id:f.id,mnemonic:f.mnemonic,title:f.title,uiDirectory:`functions/${f.id}/web`,operations:metadata[f.mnemonic]??{}}))};
-    await fs.writeFile(path.join(out,'artifact.json'),JSON.stringify(artifact,null,2)+'\n');try{await fs.access(final);}catch{await fs.rename(out,final);}return artifact;
+    const metadata=JSON.parse((await run(process.execPath,['--import',path.join(toolchain,'runtime/loader.mjs'),'--input-type=module','-e',probe],{cwd:root,timeout:10000})).trim().split('\n').at(-1)!);
+    const artifact:PackArtifact={id:manifest.id,apiEpoch:manifest.apiEpoch,checkedWith:runtime.fingerprint,revision,worker:'worker.mjs',localSourceOrigins:manifest.localSourceOrigins,functions:manifest.functions.map(f=>({id:f.id,mnemonic:f.mnemonic,title:f.title,uiDirectory:`functions/${f.id}/web`,operations:metadata[f.mnemonic]??{},...(f.mcpReads===undefined?{}:{mcpReads:f.mcpReads})}))};
+    if(privateBuild)artifact.privatePackSource=canonicalSource;
+    const encoded=JSON.stringify(artifact,null,2)+'\n';
+    await fs.writeFile(path.join(out,'artifact.json'),encoded);
+    const integrity=privateBuild?(await privateArtifact(out)).integrity:undefined;
+    await fs.mkdir(builds,{recursive:true});
+    if(privateBuild&&await fs.realpath(builds)!==builds)throw new Error('Invalid private builds directory');
+    // Stage on the destination filesystem so publication is one rename even across volumes.
+    const staging=await fs.mkdtemp(path.join(builds,'.staging-'));
+    try{
+      const staged=path.join(staging,'artifact');await fs.cp(out,staged,{recursive:true});
+      try{await fs.rename(staged,final);}catch(e:any){if(e.code!=='EEXIST'&&e.code!=='ENOTEMPTY')throw e;}
+      if(privateBuild){
+        const installed=await privateArtifact(final);
+        if(installed.integrity!==integrity)throw new Error('Existing private pack artifact differs from the compiler output');
+        return {...installed.artifact,integrity};
+      }
+      const installed=JSON.parse(await fs.readFile(path.join(final,'artifact.json'),'utf8')) as PackArtifact;
+      if(!isDeepStrictEqual(installed,JSON.parse(encoded)))throw new Error('Existing pack artifact does not match the compiler snapshot');
+      return installed;
+    }finally{await fs.rm(staging,{recursive:true,force:true});}
   }finally{await fs.rm(temporary,{recursive:true,force:true});}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
-  buildPack(process.argv[2],process.argv[3],path.dirname(fileURLToPath(import.meta.url)),process.argv[4]==='--test').then(result=>console.log(JSON.stringify(result)),error=>{console.error(error.message);process.exitCode=1;});
+  const mode=process.argv[4];
+  if(mode==='--trusted-pack'&&!process.argv[5])throw new Error('Missing trusted pack ID');
+  buildPack(process.argv[2],process.argv[3],path.dirname(fileURLToPath(import.meta.url)),mode==='--test',mode==='--trusted-pack'?process.argv[5]:undefined)
+    .then(result=>console.log(JSON.stringify(result)),error=>{console.error(error.message);process.exitCode=1;});
 }
