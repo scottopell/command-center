@@ -126,6 +126,52 @@ test('installed packs survive missing source, reject collisions, retain isolated
   }finally{await service.close();await fs.rm(f.root,{recursive:true,force:true});}
 });
 
+// REQ-BW-004/009/011: installed workers use the same public failure envelope as built-ins.
+test('public worker failures survive IPC and CLI; private errors and committed writes stay distinct',async()=>{
+  const f=await fixture(),directory=path.join(f.root,'data');
+  let service:Awaited<ReturnType<typeof startServer>>|undefined;
+  try{
+    await fs.writeFile(path.join(f.source,'worker.ts'),`
+      import {AppError,defineWorker} from '@command-center/sdk/worker';
+      import {contract} from './contract.ts';
+      const auth=(details:unknown)=>new AppError('reauth_required','Reconnect the data source.',details);
+      export const notesWorker=defineWorker(contract,{
+        async read(){throw auth({dispatch:'not_sent'});},
+        async save({kv},{text}){
+          if(text==='commit'){await kv.put('note/current','saved');throw auth({dispatch:'not_sent'});}
+          if(text==='private')throw Object.assign(new Error('Private fixture diagnostic'),{code:'reauth_required',details:{dispatch:'not_sent'}});
+          const circular:{self?:unknown}={};circular.self=circular;
+          throw auth(circular);
+        },
+      });
+    `);
+    const host=service=await startServer({directory,port:0});
+    await host.packs.add(f.source);await apply(host,'example.notes');
+    const rpc=async(operation:string,input:unknown)=>{
+      const response=await fetch(host.connection.url+'/rpc',{
+        method:'POST',headers:{Authorization:`Bearer ${host.connection.token}`,'Content-Type':'application/json'},
+        body:JSON.stringify({function:'NOTES',operation,input}),signal:AbortSignal.timeout(5000),
+      });
+      return response.json();
+    };
+    const info={code:'reauth_required',message:'Reconnect the data source.'};
+    const publicFailure={...info,details:{dispatch:'not_sent'}};
+    assert.deepEqual(await rpc('read',{}),{ok:false,error:publicFailure});
+    await assert.rejects(promisify(execFile)(process.execPath,['packages/cli/src/main.ts','call','NOTES','read','--json','{}','--data-dir',directory],{timeout:5000}),error=>{
+      const failure=error as {code?:number;stderr:string};
+      assert.equal(failure.code,1);
+      assert.deepEqual(JSON.parse(failure.stderr),{error:publicFailure});
+      return true;
+    });
+    assert.deepEqual(await rpc('save',{text:'circular'}),{ok:false,error:info});
+    assert.deepEqual(await rpc('save',{text:'private'}),{ok:false,error:{code:'internal',message:'The operation could not be completed. Check the local worker log.'}});
+    const committed=await rpc('save',{text:'commit'});
+    assert.equal(committed.error.code,'outcome_unknown');
+    assert.equal(committed.error.details,undefined);
+    assert.equal(await host.store.scoped(storageNamespace('example.notes','notes')).get('note/current'),'saved');
+  }finally{await service?.close();await fs.rm(f.root,{recursive:true,force:true});}
+});
+
 // REQ-PK-006: a disconnected HTTP client does not retire its admitted handler.
 test('maintenance drains admitted handlers after disconnect, rejects new requests, and postpones on deadline',async()=>{
   const f=await fixture();const worker=path.join(f.source,'worker.ts');await fs.writeFile(worker,(await fs.readFile(worker,'utf8')).replace("await kv.put('note/'","await new Promise(resolve=>setTimeout(resolve,600));await kv.put('note/'"));

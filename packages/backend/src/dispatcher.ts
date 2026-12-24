@@ -45,6 +45,15 @@ export function createDispatcher(store:Store,additional:Record<string,DefinedWor
 export function publicError(error:unknown):{code:string;message:string;details?:unknown}{
  if(error instanceof z.ZodError||(error instanceof Error&&error.name==='ZodError'&&Array.isArray((error as any).issues)))return {code:'validation',message:'Invalid input or result',details:JSON.parse(JSON.stringify((error as any).issues)).slice(0,20)};
  const e=error as any;
- if(error instanceof AppError||(e instanceof Error&&e.name==='CommandCenterError'&&/^[a-z][a-z0-9_]{0,63}$/.test((e as any).code)))return {code:e.code,message:String(e.message).slice(0,4096),...(e.details===undefined?{}:{details:e.details})};
+ if(error instanceof AppError||(e instanceof Error&&e.name==='CommandCenterError'&&/^[a-z][a-z0-9_]{0,63}$/.test((e as AppError).code))){
+   const reply:{code:string;message:string;details?:unknown}={code:e.code,message:String(e.message).slice(0,4096)};
+   // Workers and the host may use different SDK instances. An explicit public
+   // error can cross that boundary, but its optional details must survive JSON IPC.
+   try{
+     const json=JSON.stringify(e.details);
+     if(json!==undefined)reply.details=JSON.parse(json);
+   }catch{/* Keep the public code and message even when details cannot be encoded. */}
+   return reply;
+ }
  return {code:'internal',message:'The operation could not be completed. Check the local worker log.'};
 }
