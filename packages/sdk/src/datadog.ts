@@ -38,8 +38,25 @@ export interface DatadogMetricsResult {
   series: DatadogMetricSeries[];
 }
 
+export interface DatadogSqlQuery extends DatadogMetricsQuery {
+  /** Row cap (1–10,000). Reaching it is an error, not a partial success. */
+  rowLimit: number;
+}
+
+export interface DatadogSqlResult {
+  connection: DatadogMetricsResult['connection'];
+  query: string;
+  from: number;
+  to: number;
+  columns: Array<{name: string; type: string}>;
+  /** Cells are in column order. Array/object cells and unsafe integers are rejected. */
+  rows: Array<Array<string | number | boolean | null>>;
+}
+
 export interface DatadogConnection {
   metrics: {query(input: DatadogMetricsQuery): Promise<DatadogMetricsResult>};
+  /** Present only when the host separately opts this alias into DDSQL. */
+  ddsql?: {query(input: DatadogSqlQuery): Promise<DatadogSqlResult>};
 }
 
 // REQ-DD-001/003/006: worker-only, explicit connections; no token accessor.

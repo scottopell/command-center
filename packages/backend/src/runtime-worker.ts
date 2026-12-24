@@ -60,7 +60,7 @@ function workerReads(id:number){
   return {phoenix,close(){active=false;readReplies.delete(id);for(const finish of requests.values())finish();}};
 }
 const pupReplies=new Map<number,(message:any)=>void>();
-function workerDatadog(id:number){
+function workerDatadog(id:number,ddsqlAliases:string[]=[]){
   let active=true,sequence=0,finish:((body?:any)=>void)|undefined;
   const cancelled=()=>new AppError('datadog_cancelled','The worker request ended; the Datadog read was cancelled.');
   function read<T>(request:PupRequest):Promise<T>{
@@ -88,7 +88,10 @@ function workerDatadog(id:number){
     return pending;
   }
   pupReplies.set(id,message=>{if(message.requestId===sequence)finish?.(message.body);});
-  const datadog:NonNullable<WorkerContext['datadog']>={connections:()=>read({kind:'connections'}),connection:alias=>({metrics:{query:input=>read({kind:'query',alias,input})}})};
+  const datadog:NonNullable<WorkerContext['datadog']>={connections:()=>read({kind:'connections'}),connection:alias=>({
+    metrics:{query:input=>read({kind:'query',alias,input})},
+    ...(ddsqlAliases.includes(alias)&&{ddsql:{query:input=>read({kind:'ddsql',alias,input})}}),
+  })};
   return {datadog,close(){active=false;pupReplies.delete(id);finish?.();}};
 }
 async function loadWorkers(pack:ActivePack){
@@ -131,7 +134,7 @@ process.on('message',async(message:any)=>{
     }catch(error){process.send?.({kind:'startupError',message:error instanceof Error?error.message:'Worker startup failed'});}
   }else if(message.kind==='call'&&dispatch){
     const reads=message.phoenix===true?workerReads(message.id):undefined;
-    const pup=message.datadog===true?workerDatadog(message.id):undefined;
+    const pup=message.datadog===true?workerDatadog(message.id,message.ddsqlAliases):undefined;
     const capabilities={...(pup&&{datadog:pup.datadog}),...(reads&&{phoenix:reads.phoenix})};
     try{process.send?.({kind:'reply',id:message.id,body:{ok:true,result:await dispatch(message.payload,capabilities)}});}
     catch(error){const safe=publicError(error);if(safe.code==='internal')console.error('Worker request failed',error);process.send?.({kind:'reply',id:message.id,body:{ok:false,error:safe}});}
