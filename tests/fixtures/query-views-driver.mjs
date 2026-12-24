@@ -73,8 +73,10 @@ async function servePack(ui,runtime,failures) {
   return {origin:`http://${localHost}:${server.address().port}`,close:()=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections();})};
 }
 
-// Serve built bytes and translate only the native bridge. No source bundles, browser credentials, or synthetic RPC replies.
-export async function withRenderer({dist,source,mnemonic,artifact,playwrightCore,chromium},check) {
+// Serve built bytes and translate the native bridge. Only HOST substitutes its provider;
+// its production worker would inspect the real machine even with a scratch HOME.
+export async function withRenderer({dist,source,mnemonic,artifact,playwrightCore,chromium,hostSnapshot},check) {
+  assert.equal(typeof hostSnapshot==='function',mnemonic==='HOST','HOST requires a synthetic snapshot provider');
   const [distDir,packSource,playwrightEntry,executablePath]=await Promise.all([
     realpath(dist),source&&realpath(source),realpath(path.join(playwrightCore,'index.mjs')),realpath(chromium),
   ]);
@@ -157,6 +159,11 @@ export async function withRenderer({dist,source,mnemonic,artifact,playwrightCore
     assets=await servePack(ui,catalog.runtime,failures);
     const rpc=(operation,input)=>{
       assert(Object.hasOwn(command.operations,operation),`Undeclared ${mnemonic} operation: ${operation}`);
+      if(mnemonic==='HOST') {
+        assert.equal(operation,'snapshot');
+        assert.deepEqual(input,{});
+        return hostSnapshot();
+      }
       return request('/rpc',{function:mnemonic,operation,input,apiEpoch:command.apiEpoch,revision:command.revision});
     };
     context=await browser.launchPersistentContext(path.join(profileRoot,'profile'),{
