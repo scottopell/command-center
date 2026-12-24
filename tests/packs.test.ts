@@ -46,6 +46,72 @@ test('pack builds use the standalone SDK and reject source/dependency escapes',a
   }finally{await fs.rm(f.root,{recursive:true,force:true});}
 });
 
+// REQ-PK-004/005/007: updating the public NOTES pack preserves its operation and storage identities.
+test('upgrading the epoch-1 NOTES pack preserves saved notes and accepts new writes',async()=>{
+  const root=await fs.mkdtemp(path.join(tmpdir(),'cc notes upgrade '));
+  const source=path.join(root,'source'),directory=path.join(root,'data');
+  const packId='example.notes',id='notes',mnemonic='NOTES',apiEpoch=1;
+  const oldNote={key:'note/1700000000000',text:'Written before Apply'};
+  let service:Awaited<ReturnType<typeof startServer>>|undefined;
+  try{
+    // Model the old public worker and its timestamp keys without carrying the old view.
+    await fs.mkdir(source);
+    await fs.writeFile(path.join(source,'command-center.json'),JSON.stringify({id:packId,apiEpoch,functions:[{
+      id,mnemonic,title:'Independent pack example',ui:'ui.tsx',uiExport:'notes',worker:'worker.ts',workerExport:'notesWorker',
+    }]}));
+    await fs.writeFile(path.join(source,'ui.tsx'),`
+      import {defineFunction} from '@command-center/sdk';
+      export const notes=defineFunction({mnemonic:'NOTES',title:'Independent pack example',prepare(){return {};},View:()=>null});
+    `);
+    await fs.writeFile(path.join(source,'worker.ts'),`
+      import {z} from 'zod';
+      import {defineContract,operation} from '@command-center/sdk/contracts';
+      import {defineWorker} from '@command-center/sdk/worker';
+      const contract=defineContract('NOTES',{
+        read:operation(z.strictObject({}),z.array(z.strictObject({key:z.string(),text:z.string()}))),
+        save:operation(z.strictObject({text:z.string().trim().min(1).max(10000)}),z.strictObject({saved:z.literal(true)}),true),
+      });
+      export const notesWorker=defineWorker(contract,{
+        read:async({kv})=>(await kv.list('note/')).map(({key,value})=>({key,text:String(value)})),
+        save:async({kv},{text})=>{await kv.put(${JSON.stringify(oldNote.key)},text);return {saved:true as const};},
+      });
+    `);
+    const legacy=service=await startServer({directory,port:0});
+    await legacy.packs.add(source);
+    const before=await apply(legacy,packId);
+    assert.deepEqual((await legacy.runtime.call({function:mnemonic,operation:'save',input:{text:oldNote.text}})).result,{saved:true});
+    await legacy.close();service=undefined;
+
+    // Replace source with the real candidate while its watcher is stopped.
+    await fs.rm(source,{recursive:true});
+    await fs.cp('examples/notes-pack',source,{recursive:true});
+    const updated=service=await startServer({directory,port:0});
+    const {active,candidate}=await updated.packs.build(packId);
+    assert.equal(active,before.pack.active);
+    assert.ok(candidate);assert.notEqual(candidate,active);
+    const after=await updated.packs.apply(packId,candidate);
+    const command=after.catalog.commands.find(fn=>fn.mnemonic===mnemonic);
+    assert.ok(command);
+    assert.deepEqual({packId:command.packId,id:command.id,apiEpoch:command.apiEpoch,operations:command.operations},
+      {packId,id,apiEpoch,operations:{read:false,save:true}});
+    assert.equal(command.revision,candidate);
+    assert.deepEqual(after.pack.functionIds,[id]);
+
+    const call=(operation:string,input:unknown)=>updated.runtime.call({function:mnemonic,operation,input,apiEpoch,revision:candidate});
+    assert.deepEqual((await call('read',{})).result,[oldNote]);
+    const newText='Written after Apply';
+    assert.deepEqual((await call('save',{text:` ${newText} `})).result,{saved:true});
+    const rows=await updated.store.scoped(storageNamespace(packId,id)).list();
+    assert.equal(rows.length,2);
+    assert.equal(rows.find(row=>row.key===oldNote.key)?.value,oldNote.text);
+    const newRow=rows.find(row=>row.key!==oldNote.key);
+    assert.ok(newRow);
+    assert.match(newRow.key,/^note\/\d+$/);
+    assert.equal(newRow.value,newText);
+    assert.deepEqual((await call('read',{})).result,rows.map(({key,value})=>({key,text:value})));
+  }finally{await service?.close();await fs.rm(root,{recursive:true,force:true});}
+});
+
 // REQ-PK-011: an unchanged installed artifact uses a new SDK, never edited source.
 test('same-epoch host SDK updates reach installed workers without rebuilding or applying source',async()=>{
   const f=await fixture(),directory=path.join(f.root,'data');let service=await startServer({directory,port:0}),open=true;

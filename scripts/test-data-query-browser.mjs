@@ -26,7 +26,7 @@ else if(!Object.values(options).every(Boolean)||artifact===''||(values.strag&&(v
   await withRenderer({...options,mnemonic:'STRAG'},checkStrag);
 }else if(values.notes||artifact) {
   const source=fileURLToPath(new URL('../examples/notes-pack/',import.meta.url));
-  await withRenderer({...options,source,mnemonic:'NOTES',artifact},checkNotes);
+  await withRenderer({...options,source,mnemonic:'NOTES',artifact},driver=>checkNotes(driver,{existingArtifact:Boolean(artifact)}));
 }else{
   const source=fileURLToPath(new URL('../tests/fixtures/query-views/',import.meta.url));
   await withRenderer({...options,source,mnemonic:'QVIEW'},checkQueryViews);
