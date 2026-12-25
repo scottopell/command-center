@@ -445,22 +445,57 @@ test('DDSQL opt-in, shared queue, and shutdown through the leased private worker
     }
   });
 
-  await t.test('real close keeps the lease and lets an admitted DDSQL poll and write finish', async () => {
-    const fetchStart = calls.length, completion = gate<Response>();
+  // Only fixed phase names and elapsed milliseconds. The forced-close test
+  // mocks performance.now(), so measure scheduling independently of that clock.
+  function closeTrace(label: string) {
+    const begin = process.hrtime.bigint(), wall = Date.now();
+    const elapsed = () => Number((process.hrtime.bigint() - begin) / 1_000_000n);
+    const phases: string[] = [];
+    let last = 0, maxGap = 0;
+    const sample = () => {
+      const now = elapsed();
+      maxGap = Math.max(maxGap, now - last);
+      last = now;
+    };
+    const timer = setInterval(sample, 100);
+    timer.unref();
+    return {
+      mark(name: string) { phases.push(`${name}:${elapsed()}`); },
+      finish() {
+        clearInterval(timer);
+        sample();
+        console.info(`DDSQL ${label} ms ${phases.join(' ')} total:${last} wall:${Date.now() - wall} maxGap:${maxGap}`);
+      },
+    };
+  }
+
+  await t.test('real close keeps the lease and lets an admitted DDSQL poll and write finish', async t => {
+    const trace = closeTrace('graceful');
+    t.after(() => trace.finish());
+    const fetchStart = calls.length, submit = gate<Response>(), completion = gate<Response>();
     reply = async call => {
-      if (call.url === submitURL) return Response.json(running());
+      trace.mark(call.url === submitURL ? 'submit' : 'poll');
+      call.init?.signal?.addEventListener('abort', () => trace.mark('fetch-abort'), {once: true});
+      if (call.url === submitURL) return submit.promise;
       assert.equal(call.url, fetchURL);
       return completion.promise;
     };
     const pending = rpc('save', {text: 'close'});
     const settled = Promise.allSettled([pending]);
+    void settled.then(() => trace.mark('rpc-settled'));
     const checkLease = async () => (await claimDataDirectory(directory)).close();
     let closing: Promise<void> | undefined;
+    const failures: unknown[] = [];
     try {
       await until(() => calls.length === fetchStart + 1, 'DDSQL submit before close');
+      trace.mark('close');
       closing = service.close();
       await until(() => !service.runtime.admissionOpen, 'shutdown closes admission');
+      trace.mark('lease-probe');
       await assert.rejects(checkLease(), {code: 'data_directory_busy'});
+      trace.mark('lease-busy');
+      // Release the submit response only after admission closes. The poll must start during drain.
+      submit.resolve(Response.json(running()));
       await until(() => calls.length === fetchStart + 2, 'admitted DDSQL poll during close');
       assert.deepEqual(calls.slice(fetchStart).map(call => call.url), [submitURL, fetchURL]);
       assert.equal(calls[fetchStart + 1].init?.signal?.aborted, false);
@@ -468,39 +503,59 @@ test('DDSQL opt-in, shared queue, and shutdown through the leased private worker
       await until(async () => await kv.get('note/close') === 'completed', 'worker completes its DDSQL read while closing');
       assert.equal(service.runtime.activeHandlers, 1);
       await assert.rejects(checkLease(), {code: 'data_directory_busy'});
+    } catch (error) {
+      trace.mark('assertion-failed');
+      failures.push(error);
     } finally {
+      submit.resolve(Response.json(running()));
       completion.resolve(Response.json(completed()));
-      await kv.put('release/close', true);
-      await Promise.all([closing, settled]);
+      // A late cleanup write can fail after drain. Keep the original assertion too,
+      // and always finish this server before the forced-close case starts another.
+      try { await kv.put('release/close', true); } catch (error) { failures.push(error); }
+      try { await (closing ?? service.close()); } catch (error) { failures.push(error); }
+      await settled;
       reply = defaultReply;
     }
+    if (failures.length === 1) throw failures[0];
+    if (failures.length) throw new AggregateError(failures, 'DDSQL graceful close and teardown failed');
     assert.deepEqual(await pending, {ok: true, result: {saved: true}});
     await checkLease();
-    await start([oldPin, pin]);
+  });
+
+  // A failed child test does not stop the parent. Never reuse the closed service.
+  const restarted = await start([oldPin, pin]);
+  await t.test('both admitted writes survive restart', async () => {
     assert.deepEqual(await rpc('read'), {ok: true, result: [
       {key: 'note/close', text: 'finished after completed'}, {key: 'note/disconnect', text: 'finished after cancelled'},
     ]});
   });
 
   await t.test('after the close drain deadline, the worker and its active DDSQL fetch are stopped', async t => {
-    const restarted = host!, fetchStart = calls.length;
+    const trace = closeTrace('forced');
+    t.after(() => trace.finish());
+    const fetchStart = calls.length;
     let now = performance.now();
     t.mock.method(performance, 'now', () => now);
     reply = async call => {
+      trace.mark(call.url === submitURL ? 'submit' : 'poll');
+      call.init?.signal?.addEventListener('abort', () => trace.mark('fetch-abort'), {once: true});
       if (call.url === submitURL) return Response.json(running());
       assert.equal(call.url, fetchURL);
       return onAbort(call.init?.signal);
     };
     const pending = rpc('save', {text: 'force-close'});
     const settled = Promise.allSettled([pending]);
+    void settled.then(() => trace.mark('rpc-settled'));
     let closing: Promise<void> | undefined;
     try {
       await until(() => calls.length === fetchStart + 2, 'DDSQL continuation fetch before forced close');
       const poll = calls[fetchStart + 1];
       assert.equal(poll.url, fetchURL);
+      trace.mark('close');
       closing = restarted.close();
       await until(() => !restarted.runtime.admissionOpen, 'shutdown closes admission');
       now += 30_001;
+      trace.mark('advance');
       assert.equal((await pending).error?.code, 'outcome_unknown');
       assert.equal(poll.init?.signal?.aborted, true);
       assert.equal(poll.init?.signal?.reason.code, 'datadog_cancelled');

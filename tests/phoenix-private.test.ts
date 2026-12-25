@@ -9,6 +9,7 @@ import path from 'node:path';
 import {test, type TestContext} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
+import {waitPackReady} from './wait-pack-ready.ts';
 import {startServer} from '../packages/backend/src/server.ts';
 import {WorkerRuntime} from '../packages/backend/src/runtime.ts';
 import {API_EPOCH} from '../packages/packs/src/runtime-contract.ts';
@@ -150,7 +151,11 @@ export const limitedDocksWorker=defineWorker(defineContract('DOCK5',{lookup}),{
     assert.ok(candidate);
     return candidate;
   };
-  const apply=(revision:string)=>cli('pack','apply',packId,'--revision',revision);
+  const apply=async(revision:string)=>{
+    assert.ok(host);
+    await waitPackReady(host.packs,packId,revision);
+    return cli('pack','apply',packId,'--revision',revision);
+  };
   return {root,directory,source,config,configFile,writeConfig,start,stop,cli,cliFails,expectExchanges,writeManifest,writePack,candidate,apply,
     setRevisions(source=pins.sourceRevision,schema=pins.schemaRevision){sourceRevision=source;schemaRevision=schema;},
     holdCall(){return new Promise<Socket>(resolve=>{heldCall=resolve;});},
