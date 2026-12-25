@@ -8,6 +8,7 @@ import {createHash} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {buildPack} from '../packages/packs/src/builder.ts';
+import {waitPackReady} from './wait-pack-ready.ts';
 import {startServer} from '../packages/backend/src/server.ts';
 import {storageNamespace,assertNoConflicts} from '../packages/packs/src/manifest.ts';
 
@@ -171,9 +172,11 @@ test('installed packs survive missing source, reject collisions, retain isolated
     const res=await fetch(service.connection.url+'/rpc',{method:'POST',headers:{Authorization:`Bearer ${service.connection.token}`,'Content-Type':'application/json'},body:JSON.stringify({function:'NOTES',operation,input})});return res.json() as Promise<any>;
   };
   try{
-    await service.packs.add(f.source);assert.equal(service.packs.list()[0].status,'ready');assert.equal((await rpc('read')).error.code,'not_found');
+    const {candidate:initialRevision}=await service.packs.add(f.source);assert.ok(initialRevision);
+    assert.equal(service.packs.list()[0].status,'ready');assert.equal((await rpc('read')).error.code,'not_found');
     const checked=await promisify(execFile)(process.execPath,['packages/cli/src/main.ts','pack','check-installed','--data-dir',directory]);assert.deepEqual(JSON.parse(checked.stdout),[{id:'example.notes',ok:true}]);
-    const prior=service.runtime.identity;await apply(service,'example.notes');assert.notEqual(service.runtime.identity,prior);
+    await waitPackReady(service.packs,'example.notes',initialRevision);
+    const prior=service.runtime.identity;await service.packs.apply('example.notes',initialRevision);assert.notEqual(service.runtime.identity,prior);
     await assert.rejects(service.runtime.call({function:'NOTES',operation:'save',input:{text:'Never admitted'},revision:'stale'}),(e:any)=>e.code==='conflict');
     assert.deepEqual((await rpc('save',{text:'Original owner data'})).result,{saved:true});
     const moved=path.join(f.root,'source moved');await fs.rename(f.source,moved);
