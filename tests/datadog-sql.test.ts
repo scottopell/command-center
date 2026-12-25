@@ -446,9 +446,9 @@ test('DDSQL opt-in, shared queue, and shutdown through the leased private worker
   });
 
   await t.test('real close keeps the lease and lets an admitted DDSQL poll and write finish', async () => {
-    const fetchStart = calls.length, completion = gate<Response>();
+    const fetchStart = calls.length, submit = gate<Response>(), completion = gate<Response>();
     reply = async call => {
-      if (call.url === submitURL) return Response.json(running());
+      if (call.url === submitURL) return submit.promise;
       assert.equal(call.url, fetchURL);
       return completion.promise;
     };
@@ -456,11 +456,14 @@ test('DDSQL opt-in, shared queue, and shutdown through the leased private worker
     const settled = Promise.allSettled([pending]);
     const checkLease = async () => (await claimDataDirectory(directory)).close();
     let closing: Promise<void> | undefined;
+    const failures: unknown[] = [];
     try {
       await until(() => calls.length === fetchStart + 1, 'DDSQL submit before close');
       closing = service.close();
       await until(() => !service.runtime.admissionOpen, 'shutdown closes admission');
       await assert.rejects(checkLease(), {code: 'data_directory_busy'});
+      // Release the submit response only after admission closes. The poll must start during drain.
+      submit.resolve(Response.json(running()));
       await until(() => calls.length === fetchStart + 2, 'admitted DDSQL poll during close');
       assert.deepEqual(calls.slice(fetchStart).map(call => call.url), [submitURL, fetchURL]);
       assert.equal(calls[fetchStart + 1].init?.signal?.aborted, false);
@@ -468,22 +471,34 @@ test('DDSQL opt-in, shared queue, and shutdown through the leased private worker
       await until(async () => await kv.get('note/close') === 'completed', 'worker completes its DDSQL read while closing');
       assert.equal(service.runtime.activeHandlers, 1);
       await assert.rejects(checkLease(), {code: 'data_directory_busy'});
+    } catch (error) {
+      failures.push(error);
     } finally {
+      submit.resolve(Response.json(running()));
       completion.resolve(Response.json(completed()));
-      await kv.put('release/close', true);
-      await Promise.all([closing, settled]);
+      // A late cleanup write can fail after drain. Keep the original assertion too,
+      // and always finish this server before the forced-close case starts another.
+      try { await kv.put('release/close', true); } catch (error) { failures.push(error); }
+      try { await (closing ?? service.close()); } catch (error) { failures.push(error); }
+      await settled;
       reply = defaultReply;
     }
+    if (failures.length === 1) throw failures[0];
+    if (failures.length) throw new AggregateError(failures, 'DDSQL graceful close and teardown failed');
     assert.deepEqual(await pending, {ok: true, result: {saved: true}});
     await checkLease();
-    await start([oldPin, pin]);
+  });
+
+  // A failed child test does not stop the parent. Never reuse the closed service.
+  const restarted = await start([oldPin, pin]);
+  await t.test('both admitted writes survive restart', async () => {
     assert.deepEqual(await rpc('read'), {ok: true, result: [
       {key: 'note/close', text: 'finished after completed'}, {key: 'note/disconnect', text: 'finished after cancelled'},
     ]});
   });
 
   await t.test('after the close drain deadline, the worker and its active DDSQL fetch are stopped', async t => {
-    const restarted = host!, fetchStart = calls.length;
+    const fetchStart = calls.length;
     let now = performance.now();
     t.mock.method(performance, 'now', () => now);
     reply = async call => {
