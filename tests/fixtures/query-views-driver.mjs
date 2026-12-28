@@ -73,10 +73,11 @@ async function servePack(ui,runtime,failures) {
   return {origin:`http://${localHost}:${server.address().port}`,close:()=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections();})};
 }
 
-// Serve built bytes and translate the native bridge. Only HOST substitutes its provider;
-// its production worker would inspect the real machine even with a scratch HOME.
-export async function withRenderer({dist,source,mnemonic,artifact,playwrightCore,chromium,hostSnapshot},check) {
+// Serve built bytes and translate the native bridge. HOST never inspects the machine,
+// and DRQS qualification never reaches the service RPC.
+export async function withRenderer({dist,source,mnemonic,artifact,playwrightCore,chromium,hostSnapshot,drqsRead},check) {
   assert.equal(typeof hostSnapshot==='function',mnemonic==='HOST','HOST requires a synthetic snapshot provider');
+  assert.equal(typeof drqsRead==='function',mnemonic==='DRQS','DRQS requires synthetic reads');
   const [distDir,packSource,playwrightEntry,executablePath]=await Promise.all([
     realpath(dist),source&&realpath(source),realpath(path.join(playwrightCore,'index.mjs')),realpath(chromium),
   ]);
@@ -163,6 +164,10 @@ export async function withRenderer({dist,source,mnemonic,artifact,playwrightCore
         assert.equal(operation,'snapshot');
         assert.deepEqual(input,{});
         return hostSnapshot();
+      }
+      if(mnemonic==='DRQS') {
+        assert.equal(command.operations[operation],false,`DRQS test forbids mutating operation: ${operation}`);
+        return drqsRead(operation,input);
       }
       return request('/rpc',{function:mnemonic,operation,input,apiEpoch:command.apiEpoch,revision:command.revision});
     };

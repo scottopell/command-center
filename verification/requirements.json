@@ -653,6 +653,7 @@
         "data/groups.json"
       ],
       "tests": [
+        "tests/fixtures/drqs-renderer.mjs",
         "tests/backend.test.ts",
         "tests/tail.test.ts",
         "tests/transport.test.ts",
@@ -671,6 +672,7 @@
         "data/groups.json"
       ],
       "tests": [
+        "tests/fixtures/drqs-renderer.mjs",
         "tests/backend.test.ts",
         "tests/tail.test.ts",
         "tests/transport.test.ts",
@@ -725,6 +727,7 @@
         "data/groups.json"
       ],
       "tests": [
+        "tests/fixtures/drqs-renderer.mjs",
         "tests/backend.test.ts",
         "tests/tail.test.ts",
         "tests/transport.test.ts",
