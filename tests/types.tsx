@@ -1,5 +1,5 @@
 import {drqsContract,hostContract} from '../packages/contracts/src/builtins.ts';
-import { defineFunction,defineScreen,defineScreens,useNavigation } from '../packages/sdk/src/framework.tsx';
+import { defineFunction,defineScreen,defineScreens,useNavigation,useOpenBrowser,Link } from '../packages/sdk/src/framework.tsx';
 import {useWorkerQuery,useWorkerMutation,FilterBar,QueryContent,QueryStatus,choice,dateRange,text,toggle,type FilterChange} from '../packages/sdk/src/queries.tsx';
 import {z} from 'zod';
 import type { Client } from '../packages/sdk/src/framework.tsx';
@@ -40,6 +40,20 @@ function NavigationTypeChecks(){
   return null;
 }
 void NavigationTypeChecks;
+
+function LinkTypeChecks(){
+  const openBrowser=useOpenBrowser();
+  void openBrowser('https://example.com');
+  return <>
+    <Link href="https://example.com">Example</Link>
+    <Link href="https://example.com" external onError={err=>{void err.message;}}>Chrome</Link>
+    {/* @ts-expect-error href is required */}
+    <Link>Missing href</Link>
+    {/* @ts-expect-error target is owned by the platform link component */}
+    <Link href="https://example.com" target="_blank">Bad target</Link>
+  </>;
+}
+void LinkTypeChecks;
 
 // REQ-PK-003, REQ-FF-002: asynchronous command preparation is rejected.
 defineFunction({mnemonic:'ASYNC',title:'Invalid',

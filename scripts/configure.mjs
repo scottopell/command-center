@@ -7,7 +7,7 @@ import {builtinContracts} from '../packages/contracts/src/builtins.ts';
 import {stragContract} from '../packages/contracts/src/diagnostics.ts';
 import {API_EPOCH} from '../packages/packs/src/runtime-contract.ts';
 export const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-export const builtinFunctions=[{id:'drqs',mnemonic:'DRQS',title:'Development request system',ui:'functions/drqs/ui.tsx',uiExport:'drqs'},{id:'host',mnemonic:'HOST',title:'Host and user services',ui:'functions/host/ui.tsx',uiExport:'host'},{id:'slow',mnemonic:'SLOW',title:'Lifecycle conformance',ui:'functions/slow/ui.tsx',uiExport:'slow'},{id:'strag',mnemonic:'STRAG',title:'Transition diagnostics',ui:'functions/strag/ui.tsx',uiExport:'strag'}];
+export const builtinFunctions=[{id:'drqs',mnemonic:'DRQS',title:'Development request system',ui:'functions/drqs/ui.tsx',uiExport:'drqs'},{id:'host',mnemonic:'HOST',title:'Host and user services',ui:'functions/host/ui.tsx',uiExport:'host'},{id:'link',mnemonic:'LINK',title:'In-app browser links',ui:'functions/link/ui.tsx',uiExport:'link'},{id:'slow',mnemonic:'SLOW',title:'Lifecycle conformance',ui:'functions/slow/ui.tsx',uiExport:'slow'},{id:'strag',mnemonic:'STRAG',title:'Transition diagnostics',ui:'functions/strag/ui.tsx',uiExport:'strag'}];
 export function configure(){
   assertRuntime();
   if(process.env.COMMAND_CENTER_EXTENSION)throw new Error('Build-time source composition is retired. Add the private folder using CommandCenter → Manage Functions.');

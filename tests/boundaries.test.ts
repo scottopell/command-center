@@ -58,6 +58,9 @@ test('epoch 1 adds public data queries while retaining the same legacy query exp
     assert.equal(typeof queries[name], 'function', name);
     assert.equal(sdk[name], queries[name], name);
   }
+  assert.equal(typeof sdk.Link, 'function', 'Link');
+  assert.equal(typeof sdk.useOpenExternal, 'function', 'useOpenExternal');
+  assert.equal(typeof sdk.useOpenBrowser, 'function', 'useOpenBrowser');
   assert.equal(Object.hasOwn(queries, 'FilterController'), false);
   assert.equal(Object.hasOwn(queries, 'useOperationQuery'), false);
 });
