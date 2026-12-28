@@ -83,6 +83,8 @@ WHEN the operator requests refresh, THE SYSTEM SHALL update observations without
 ### REQ-HO-006: Inspect without changing host services
 
 THE SYSTEM SHALL provide HOST as read-only and allow its content container to receive initial focus.
+WHEN the operator uses Find, THE SYSTEM SHALL highlight and count case-insensitive literal matches in the displayed machine and environment fields, source observations, filtered service rows, and selected service details.
+THE SYSTEM SHALL let the operator move to the previous or next match with the keyboard without requesting new observations or changing the service filter or selection.
 THE SYSTEM SHALL NOT restart, install, stop, or reconfigure inspected services as a result of inspection.
 
 **Rationale:** Inspection should remain predictable and fit the narrow initial platform boundary.
