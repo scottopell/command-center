@@ -884,6 +884,7 @@
       ],
       "tests": [
         "tests/host.test.ts",
+        "tests/fixtures/host-renderer.mjs",
         "native/CommandCenterTests/WebKitTests.swift",
         "verification/screen-smoke.json"
       ]
