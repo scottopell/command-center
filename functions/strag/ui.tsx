@@ -2,7 +2,8 @@ import {useMemo} from 'react';
 import {z} from 'zod';
 import {defineFunction,defineScreen,defineScreens,useNavigation} from '../../packages/sdk/src/framework.tsx';
 import {choice,dateRange,defineQuery,FilterBar,QueryContent,QueryStatus,toggle,useDataQuery} from '../../packages/sdk/src/queries.tsx';
-import {stragContract} from '../../packages/contracts/src/diagnostics.ts';
+import {stragContract,type TransitionRecord} from '../../packages/contracts/src/diagnostics.ts';
+import {useReadingFind} from '../shared/reading-find.tsx';
 
 const slow='SLOW';
 const allFunctions=Object.freeze({value:'',label:'All functions'});
@@ -30,19 +31,24 @@ const transitionDetail=defineQuery({operation:[stragContract,'get'],label:'Trans
 
 function mnemonicLabel(mnemonic:string){return mnemonic.toUpperCase()===slow?'SLOW · intentional test':mnemonic;}
 
+function TransitionDetails({record:r}:{record:TransitionRecord}){
+  const {content,bar}=useReadingFind(highlight=><>
+    <h2>{highlight(`${mnemonicLabel(r.mnemonic)} · ${r.kind} · ${Math.round(r.elapsedMs)} ms`)}</h2>
+    <p>{highlight(`${r.startedAt} · ${r.outcome} · ${!r.sloEligible?'Excluded · background':r.straggler?'Straggler detected':'Within budget'}`)}</p>
+    <dl>{Object.entries({command:r.command,pack:r.packId,function:r.functionId,revision:r.revision,...r.phases,...r.context}).map(([key,value])=><div key={key}><dt>{highlight(key)}</dt><dd className="literal">{highlight(String(value))}</dd></div>)}</dl>
+    <h2>Worker operations</h2>
+    <table><thead><tr><th>Function</th><th>Operation</th><th>Duration</th><th>Outcome</th></tr></thead>
+      <tbody>{r.operations.map((op,i)=><tr key={i}><td>{highlight(op.function)}</td><td>{highlight(op.operation)}</td><td>{highlight(`${Math.round(op.durationMs)} ms`)}</td><td>{highlight(op.outcome)}</td></tr>)}</tbody>
+    </table>
+  </>,{collapsible:true});
+  return <>{bar('Find transition details')}{content}</>;
+}
+
 function Detail({id}:{id:string}){
   const query=useDataQuery(transitionDetail,{id});
   return <div className="function" data-initial-focus tabIndex={0}>
     <header className="function-header"><strong>STRAG</strong><span>Transition detail</span></header>
-    <main><QueryContent query={query}>{r=><>
-      <h2>{mnemonicLabel(r.mnemonic)} · {r.kind} · {Math.round(r.elapsedMs)} ms</h2>
-      <p>{r.startedAt} · {r.outcome} · {!r.sloEligible?'Excluded · background':r.straggler?'Straggler detected':'Within budget'}</p>
-      <dl>{Object.entries({command:r.command,pack:r.packId,function:r.functionId,revision:r.revision,...r.phases,...r.context}).map(([key,value])=><div key={key}><dt>{key}</dt><dd className="literal">{String(value)}</dd></div>)}</dl>
-      <h2>Worker operations</h2>
-      <table><thead><tr><th>Function</th><th>Operation</th><th>Duration</th><th>Outcome</th></tr></thead>
-        <tbody>{r.operations.map((op,i)=><tr key={i}><td>{op.function}</td><td>{op.operation}</td><td>{Math.round(op.durationMs)} ms</td><td>{op.outcome}</td></tr>)}</tbody>
-      </table>
-    </>}</QueryContent></main>
+    <main><QueryContent query={query}>{record=><TransitionDetails record={record}/>}</QueryContent></main>
   </div>;
 }
 const screens=defineScreens({detail:defineScreen({params:z.strictObject({id:z.string()}),View:Detail})});
