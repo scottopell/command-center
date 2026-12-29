@@ -1,21 +1,5 @@
-.host { --host-find-height: 44px; }
-.host-find {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  height: var(--host-find-height);
-  margin-bottom: 12px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  background: #090b0e;
-  border-bottom: 1px solid #39424e;
-}
-.host-find label { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-.host-find input { width: min(28vw, 24rem); }
-.host-find button[aria-disabled="true"] { opacity: .55; cursor: default; }
-.host .service-layout aside { top: calc(var(--host-find-height) + 8px); }
+.host { --reading-find-height: 44px; }
+.host .service-layout aside { top: calc(var(--reading-find-height) + 8px); }
 /* A tall pinned detail can leave matches below the viewport. */
 .host.finding .service-layout aside { position: static; }
-.host mark { background: #f4d582; color: #090b0e; }
 .host .host-find-current { background: #7be4ff; outline: 1px solid #7be4ff; }

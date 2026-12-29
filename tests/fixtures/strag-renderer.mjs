@@ -4,14 +4,91 @@ import path from 'node:path';
 import {until} from './query-views-driver.mjs';
 
 const day=86400000;
+const findLabel='Find transition details';
+const detailHeading='NEW · launch · 1200 ms';
+const command='NEW Inspect Probe[7].*';
+const source='Fixture Probe[7].*';
+const lastDetailOperation='finish PROBE[7].*';
+const detailOperations=['fixtureRead','begin Probe[7].*',
+  ...Array.from({length:24},(_,index)=>`sampleOperation${index+1}`),lastDetailOperation];
+
+async function checkDetailFind(page,detail) {
+  const find=detail.getByRole('textbox',{name:findLabel,exact:true});
+  const previous=detail.getByRole('button',{name:'Previous match',exact:true});
+  const next=detail.getByRole('button',{name:'Next match',exact:true});
+  const status=detail.getByRole('status');
+  const marks=detail.locator('mark'),current=marks.and(detail.locator('.reading-find-current'));
+  const expectStatus=label=>until(async()=>await status.textContent()===label,`STRAG Find status: ${label}`);
+  const expectFocus=async()=>assert(await find.evaluate(node=>document.activeElement===node),'Find keeps keyboard focus');
+  const expectHit=async(label,text)=>{
+    await expectStatus(label);
+    assert.equal(await current.evaluate(node=>node.closest('dd,td').textContent),text);
+  };
+  const operationNames=()=>detail.locator('tbody tr td:nth-child(2)').allTextContents();
+  const lastOperation=lastDetailOperation;
+
+  assert.equal(await find.count(),0,'Reading mode has no editable control');
+  await detail.getByRole('button',{name:findLabel,exact:true}).click();
+  await expectFocus();
+  await page.setViewportSize({width:920,height:320});
+  const deepCell=detail.getByRole('cell',{name:lastOperation,exact:true});
+  assert(await deepCell.evaluate(node=>{
+    const viewport=node.closest('.entry-viewport');
+    return node.getBoundingClientRect().top>=viewport.getBoundingClientRect().bottom;
+  }),'The last operation starts below the fold');
+
+  await find.fill('pROBE[7].*');
+  await expectHit('1 of 4 matches',command);
+  assert.deepEqual(await marks.evaluateAll(nodes=>nodes.map(node=>node.closest('dd,td').textContent)),
+    [command,source,detailOperations[1],lastOperation],'Find marks displayed values and operation rows in reading order');
+  assert.deepEqual(await marks.allTextContents(),['Probe[7].*','Probe[7].*','Probe[7].*','PROBE[7].*']);
+  await page.keyboard.press('Shift+Enter');
+  await expectHit('4 of 4 matches',lastOperation);
+  await until(()=>current.evaluate(node=>{
+    const viewport=node.closest('.entry-viewport'),hit=node.getBoundingClientRect(),bounds=viewport.getBoundingClientRect();
+    return viewport.scrollTop>0&&hit.top>=bounds.top&&hit.bottom<=bounds.bottom
+      &&node.contains(document.elementFromPoint(hit.left+hit.width/2,hit.top+hit.height/2));
+  }),'Find reveals the active operation within the viewport');
+  await expectFocus();
+  await page.keyboard.press('Enter');
+  await expectHit('1 of 4 matches',command);
+  await next.click();
+  await expectHit('2 of 4 matches',source);
+  await previous.click();
+  await expectHit('1 of 4 matches',command);
+
+  await find.fill('sampleOperation25');
+  await expectStatus('No matches');
+  assert.equal(await marks.count(),0);
+  assert(await previous.isDisabled()&&await next.isDisabled());
+  await expectFocus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Shift+Enter');
+  await expectStatus('No matches');
+  await expectFocus();
+  assert.deepEqual(await operationNames(),detailOperations,'Find does not filter or reorder operation rows');
+  await find.fill('1200 ms');
+  await expectStatus('1 of 1 match');
+  assert.equal(await current.evaluate(node=>node.closest('h2').textContent),detailHeading);
+  await find.fill('Straggler detected');
+  await expectStatus('1 of 1 match');
+  assert.match(await current.evaluate(node=>node.closest('p').textContent),/ready · Straggler detected$/);
+  await find.fill('source');
+  await expectStatus('1 of 1 match');
+  assert.equal(await current.evaluate(node=>node.closest('dt').textContent),'source');
+  await find.fill('fixtureREAD');
+  await expectHit('1 of 1 match','fixtureRead');
+  await page.setViewportSize({width:920,height:700});
+}
 
 export async function checkStrag({launch,hold,messages,requests,data}) {
   const history=path.join(data,'diagnostics'),now=Date.now();
   await mkdir(history);
-  const seed=(id,mnemonic,age,elapsedMs)=>writeFile(path.join(history,id+'.json'),JSON.stringify({
+  const seed=(id,mnemonic,age,elapsedMs,detail={})=>writeFile(path.join(history,id+'.json'),JSON.stringify({
     id,mnemonic,packId:'cc.fixture',functionId:mnemonic.toLowerCase(),revision:'synthetic',command:mnemonic,
     kind:'launch',startedAt:new Date(now-age*day).toISOString(),elapsedMs,straggler:elapsedMs>500,sloEligible:true,
     outcome:'ready',phases:{},operations:[{function:mnemonic,operation:'fixtureRead',durationMs:10,outcome:'ok'}],context:{},
+    ...detail,
   }));
   await Promise.all([seed('host','HOST',1,700),seed('slow','slow',2,900),seed('fast','FAST',3,100),seed('old','Old',14,800),seed('old-upper','OLD',16,850)]);
 
@@ -126,7 +203,10 @@ export async function checkStrag({launch,hold,messages,requests,data}) {
   await change(()=>fn.selectOption(''),monthly,['host','fast','old','old-upper']);
   console.log('PASS one catalog choice finds both stored spellings and summarizes them together');
 
-  await seed('new','NEW',0.5,1200);
+  await seed('new','NEW',0.5,1200,{
+    command,context:{source},
+    operations:detailOperations.map((operation,index)=>({function:'NEW',operation,durationMs:10+index,outcome:'ok'})),
+  });
   const freshList=readList(),freshCatalog=readCatalog();
   await refresh.click();
   assert.deepEqual(result(await freshList.received(),['new','host','fast','old','old-upper']),monthly);
@@ -150,8 +230,41 @@ export async function checkStrag({launch,hold,messages,requests,data}) {
   assert.deepEqual(get.input,{id:'new'});
   assert.equal(get.reply.ok,true);
   detail.release();
-  await page.getByRole('heading',{name:'NEW · launch · 1200 ms'}).waitFor();
-  await page.getByRole('cell',{name:'fixtureRead'}).waitFor();
+  const detailEntry=page.locator('[data-entry-id="entry-1"]');
+  await detailEntry.getByRole('heading',{name:detailHeading,exact:true}).waitFor();
+  await detailEntry.getByRole('cell',{name:'fixtureRead',exact:true}).waitFor();
+  const beforeFind={reads:requests.length,navigation:messages.filter(m=>m.kind==='entryRequest').length};
+  const copies=()=>messages.filter(m=>m.kind==='copySelection');
+  const copyDetails=async()=>{
+    const count=copies().length;
+    await first.host('selectAllDisplay','entry-1');
+    await until(()=>copies().length===count+1,'STRAG reading mode sends one display copy');
+    const copy=copies().at(-1);
+    assert.equal(copy.entryId,'entry-1');
+    for(const text of [detailHeading,command,lastDetailOperation])assert(copy.text.includes(text));
+    await page.evaluate(()=>getSelection().removeAllRanges());
+  };
+  await copyDetails();
+  await checkDetailFind(page,detailEntry);
+  const detailFind=detailEntry.getByRole('textbox',{name:findLabel,exact:true});
+  const count=copies().length;
+  await detailFind.press('ControlOrMeta+a');
+  assert(await detailFind.evaluate(node=>node.selectionStart===0&&node.selectionEnd===node.value.length));
+  await first.host('selectAllDisplay','entry-1');
+  assert.equal(copies().length,count,'Select All within Find does not copy the display');
+  await detailEntry.getByRole('button',{name:'Close Find',exact:true}).click();
+  assert.equal(await detailFind.count(),0);
+  assert.equal(await detailEntry.locator('mark').count(),0);
+  assert(await detailEntry.getByRole('button',{name:findLabel,exact:true}).evaluate(node=>document.activeElement===node));
+  await copyDetails();
+  await detailEntry.getByRole('button',{name:findLabel,exact:true}).click();
+  assert.equal(await detailFind.inputValue(),'');
+  await detailFind.fill('fixtureRead');
+  assert.equal(requests.length,beforeFind.reads,'Find does not dispatch worker reads');
+  assert.equal(messages.filter(m=>m.kind==='entryRequest').length,beforeFind.navigation,'Find does not request native navigation');
+  assert.equal((await first.host('diagnostics')).activeEntry,'entry-1');
+  console.log('PASS STRAG Find reveals literal matches in reading order, stays local, and preserves display copy outside Find');
+
   const back=readList();
   await first.host('back');
   await first.waitReady('root');
@@ -162,6 +275,7 @@ export async function checkStrag({launch,hold,messages,requests,data}) {
   await live(['new','host','fast','old','old-upper']);
   assert.equal(await range.inputValue(),'30');
   assert.equal(await show.inputValue(),'all');
+  assert.equal(await root.getByRole('textbox',{name:findLabel,exact:true}).count(),0);
 
   await change(()=>fn.selectOption('SLOW'),selection(monthly.since,{mnemonic:'SLOW',includeSlow:true,all:true}),['slow']);
   const custom=readList();
@@ -199,4 +313,20 @@ export async function checkStrag({launch,hold,messages,requests,data}) {
   await live(['new','host']);
   await defaults();
   console.log('PASS real detail read, Back preserves filters, Reset restores all defaults');
+
+  const reopened=hold(r=>r.operation==='get');
+  await rowButton('new').click();
+  const reopenedGet=await reopened.received();
+  assert.deepEqual(reopenedGet.input,{id:'new'});
+  assert.equal(reopenedGet.reply.ok,true);
+  await first.waitReady(reopenedGet.entryId);
+  assert.notEqual(reopenedGet.entryId,'entry-1');
+  reopened.release();
+  const freshDetail=page.locator(`[data-entry-id="${reopenedGet.entryId}"]`);
+  await freshDetail.getByRole('heading',{name:detailHeading,exact:true}).waitFor();
+  assert.equal(await freshDetail.getByRole('textbox',{name:findLabel,exact:true}).count(),0);
+  await freshDetail.getByRole('button',{name:findLabel,exact:true}).click();
+  assert.equal(await freshDetail.getByRole('textbox',{name:findLabel,exact:true}).inputValue(),'');
+  assert.equal(await freshDetail.locator('mark').count(),0);
+  console.log('PASS reopening the same STRAG record starts with fresh Find state');
 }

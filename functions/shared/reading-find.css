@@ -1,0 +1,17 @@
+.reading-find {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: var(--reading-find-height, 44px);
+  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #090b0e;
+  border-bottom: 1px solid #39424e;
+}
+.reading-find label { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.reading-find input { width: min(28vw, 24rem); }
+.reading-find button[aria-disabled="true"] { opacity: .55; cursor: default; }
+.reading-find-match { background: #f4d582; color: #090b0e; }
+.reading-find-current { background: #7be4ff; outline: 1px solid #7be4ff; }

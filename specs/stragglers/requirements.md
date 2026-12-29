@@ -34,4 +34,6 @@ The STRAG view SHALL start with the last 7 days, all functions, stragglers only,
 
 Function choices SHALL come from a separate read of bounded retained history, independent of the selected time, function, straggler filter and row limit. An unavailable catalog SHALL NOT block the transition list or hide All functions or SLOW. Choosing a function SHALL match its recorded mnemonic regardless of case, without changing stored spellings. The view SHALL use the shared query controls, keep previous results inert during a selection change, and offer a refresh of the current selection. Existing list and detail requests SHALL retain their behavior and response shapes.
 
+WHEN inspecting a transition detail, THE SYSTEM SHALL offer case-insensitive literal Find within the displayed transition summary, fields, and worker-operation rows. Find SHALL count and highlight matches and allow moving to the previous or next match without requesting observations or leaving the detail. With Find closed, Select All SHALL still copy the read-only detail.
+
 **Rationale:** The framework should serve its own useful management views.
