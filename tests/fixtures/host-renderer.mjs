@@ -12,9 +12,17 @@ const services=pid=>[{label:alpha,state:'Running',pid,notes:'Synthetic service d
   {label:beta,state:'Not loaded'},...extraServices];
 const observation=(observedAt,pid)=>({observedAt,services:services(pid),sources:[{path:'Fixture inventory',state:'ok'}]});
 
+const denseToken='Needle[7].*';
+const notesWithHits=count=>Array.from({length:count},(_,i)=>`${denseToken} row-${i+1}`).join('\n');
+const denseHits=12000,ordinaryHits=4;
+
 export function hostScenario() {
   const observations=[observation(firstAt,101),{observedAt:staleAt,services:[],sources:[{path:'Fixture inventory',state:'unavailable',message:'Synthetic source failure.'}]},
     observation(recoveredAt,202),observation(refreshedAt,303),observation(refreshedAt,303)];
+  const freshServices=observations.at(-1).services;
+  freshServices[0].notes=notesWithHits(ordinaryHits);
+  freshServices[1].notes=notesWithHits(denseHits);
+  freshServices[1].program='/fixture/row-extra';
   const worker=createHostWorker({
     collect:async()=>{const next=observations.shift();assert(next,'Unexpected HOST read');return next;},
     machine:async()=>({computerName:'Fixture machine'}),environment:()=>({TZ:'UTC',LANG:null}),
@@ -233,5 +241,104 @@ async function checkHost({launch,hold,requests}) {
   await next.page.getByText(/Select a service to inspect/).waitFor();
   assert.deepEqual(requests.map(({invocation,operation,input})=>[invocation,operation,input]),
     [1,1,1,1,1,2].map(invocation=>[invocation,'snapshot',{}]));
+  await checkNoteFind(next.page);
+  assert.equal(requests.length,6,'Find and switching notes never request another snapshot');
+  console.log('PASS HOST: dense note counts, bounded highlights, exact traversal, text and DOM copy fidelity, latest term, clear and service switch');
   console.log('PASS HOST: local Find and keyboard wrap, loading and Refresh, retained failures, Retry, focus and fresh invocation');
+}
+
+async function checkNoteFind(page){
+  const root=page.locator('.function.host');
+  const find=root.getByRole('textbox',{name:'Find observations'});
+  const status=root.locator('.host-find').getByRole('status');
+  const marks=root.locator('mark'),active=marks.and(root.locator('.host-find-current'));
+  const note=root.locator('aside dl > div').filter({has:page.getByText('notes',{exact:true})}).locator('dd');
+  const activeLine=()=>active.evaluate(node=>{
+    const range=document.createRange();
+    range.selectNodeContents(node.closest('dd'));
+    range.setEndBefore(node);
+    return range.toString().split('\n').length;
+  });
+  const expectHit=async(index,count)=>{
+    await until(async()=>await status.textContent()===`${index} of ${count} matches`,'exact Find ordinal');
+    assert.equal(await activeLine(),index,'the active mark is the exact occurrence, not a painted subset ordinal');
+    assert.equal(await marks.count(),Math.min(count,200)+Number(index>200));
+    assert(await find.evaluate(node=>node===document.activeElement));
+  };
+  const timeToFrame=async(type,action)=>{
+    await find.evaluate((node,type)=>{
+      window.noteFindFrame=new Promise(resolve=>node.addEventListener(type,()=>{
+        const start=performance.now();
+        requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(Math.round(performance.now()-start))));
+      },{capture:true,once:true}));
+    },type);
+    await action();
+    return page.evaluate(()=>window.noteFindFrame);
+  };
+  await page.setViewportSize({width:920,height:360});
+  for(const [label,count] of [[alpha,ordinaryHits],[beta,denseHits]]){
+    await root.getByRole('button',{name:label,exact:true}).click();
+    const input=[],step=[];
+    for(let i=0;i<3;i++){
+      await find.fill('');
+      input.push(await timeToFrame('input',()=>page.keyboard.insertText(denseToken.toLowerCase())));
+      await expectHit(1,count);
+      step.push(await timeToFrame('keydown',()=>page.keyboard.press('Shift+Enter')));
+      await expectHit(count,count);
+    }
+    if(count===denseHits){
+      assert(await active.evaluate(node=>{
+        const hit=node.getBoundingClientRect(),view=node.closest('.entry-viewport').getBoundingClientRect();
+        return hit.top>=view.top&&hit.bottom<=view.bottom;
+      }),'Find reveals the last dense hit');
+      await page.keyboard.press('Shift+Enter');
+      await expectHit(count-1,count);
+      await page.keyboard.press('Enter');
+      await expectHit(count,count);
+    }
+    const painted=await marks.count();
+    assert.equal(await note.textContent(),notesWithHits(count),'highlighted and plain text reconstruct the note exactly');
+    assert.equal(await note.evaluate(node=>{
+      const range=document.createRange();
+      range.selectNodeContents(node);
+      return range.toString();
+    }),notesWithHits(count),'DOM copy range preserves all text regardless of marks');
+    await page.keyboard.press('Enter');
+    await expectHit(1,count);
+    console.log(`HOST note ${JSON.stringify({count,painted,inputMs:input,wrapMs:step})}`);
+  }
+  await find.fill('row-');
+  await expectHit(1,denseHits+1);
+  await find.press('Shift+Enter');
+  await until(async()=>await status.textContent()===`${denseHits+1} of ${denseHits+1} matches`,'wrap reaches the next field');
+  assert.equal(await marks.count(),201,'the highlight limit spans fields');
+  assert.equal(await active.evaluate(node=>node.closest('dd').textContent),'/fixture/row-extra');
+  await find.press('Enter');
+  await expectHit(1,denseHits+1);
+
+  // Use the native setter to bypass React's value tracker. Deliver input and Enter in the same task.
+  const changeThenEnter=text=>find.evaluate((node,text)=>{
+    const root=node.closest('.function.host');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(node,text);
+    node.dispatchEvent(new Event('input',{bubbles:true}));
+    const beforeEnter={status:root.querySelector('.host-find [role="status"]').textContent,marks:root.querySelectorAll('mark').length};
+    node.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+    return beforeEnter;
+  },text);
+  assert.deepEqual(await changeThenEnter('row-1199'),{status:'1 of 11 matches',marks:11});
+  await until(async()=>await status.textContent()==='2 of 11 matches','same-turn Enter steps in the replaced term');
+  assert.equal(await active.textContent(),'row-1199');
+  assert.equal(await activeLine(),11990);
+  assert.deepEqual(await changeThenEnter(''),{status:'',marks:0});
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  assert.equal(await status.textContent(),'');
+  assert.equal(await marks.count(),0,'clearing cancels the search without stale highlights');
+  await find.fill(denseToken);
+  await expectHit(1,denseHits);
+  await find.press('Shift+Enter');
+  await expectHit(denseHits,denseHits);
+  await root.getByRole('button',{name:alpha,exact:true}).click();
+  await until(async()=>await status.textContent()===`1 of ${ordinaryHits} matches`,'switch uses the newly displayed note');
+  assert.equal(await marks.count(),ordinaryHits);
+  assert.equal(await note.textContent(),notesWithHits(ordinaryHits));
 }
