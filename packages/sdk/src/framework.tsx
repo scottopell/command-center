@@ -6,7 +6,7 @@ import { InvocationQueries, InvocationQueryProvider, EntryQueryProvider, type Re
 import { capturePosition, restorePosition, type ReturnPosition } from './viewport.ts';
 import {snapshotSequence,adjacent,type SequenceInput,type SiblingSequence} from './sequence.ts';
 
-export interface Client extends ReadClient { openExternal(url:string):Promise<void> }
+export interface Client extends ReadClient { openExternal(url:string):Promise<void>; openBrowser(url:string):Promise<void> }
 export interface CommandContext {tail:string}
 export interface ResolveContext extends CommandContext {signal:AbortSignal;client:Client}
 export interface FunctionDefinition<P> {mnemonic:string;title:string;prepare(ctx:CommandContext):P;View:React.ComponentType<NoInfer<P>>;screens?:ScreenRegistry}
@@ -17,6 +17,27 @@ export function defineFunction<R extends(ctx:CommandContext)=>any,S extends Scre
 export function defineScreen<I extends z.ZodType>(definition:{params:I;View:React.ComponentType<z.output<I>>}):ScreenDefinition<z.output<I>,I>{return Object.freeze(definition);}
 const OpenExternalContext=createContext<((url:string)=>Promise<void>)|null>(null);
 export function useOpenExternal(){const open=useContext(OpenExternalContext);if(!open)throw new Error('Source links require an active entry');return open;}
+const OpenBrowserContext=createContext<((url:string)=>Promise<void>)|null>(null);
+export function useOpenBrowser(){const open=useContext(OpenBrowserContext);if(!open)throw new Error('Browser links require an active entry');return open;}
+const LinkNoticeContext=createContext<((message:string)=>void)|null>(null);
+export interface LinkProps extends Omit<React.AnchorHTMLAttributes<HTMLAnchorElement>,'href'|'target'|'rel'|'onClick'|'onError'> {
+  href:string;
+  external?:boolean;
+  onError?:(error:Error)=>void;
+  children?:React.ReactNode;
+}
+export function Link({href,external=false,onError,className,children,...rest}:LinkProps) {
+  const openBrowser=useOpenBrowser(),openExternal=useOpenExternal(),report=useContext(LinkNoticeContext);
+  return <a {...rest} href={href} className={className?`link ${className}`:'link'} onClick={event=>{
+    event.preventDefault();
+    const open=external||event.metaKey?openExternal:openBrowser;
+    void open(href).catch(err=>{
+      const error=err instanceof Error?err:new Error(String(err));
+      if(onError)onError(error);
+      else report?.(error.message);
+    });
+  }}>{children??href}</a>;
+}
 export function defineScreens<S extends ScreenRegistry>(screens:S):Readonly<S>{return Object.freeze(screens);}
 type NavigationIntent='push'|'replace'|'collection';
 type Navigation<S extends ScreenRegistry>={pushSequence<K extends keyof S&string>(screen:K,sequence:SequenceInput<z.input<S[K]['params']>>):void;push<K extends keyof S&string>(screen:K,params:z.input<S[K]['params']>):void;replace<K extends keyof S&string>(screen:K,params:z.input<S[K]['params']>):void};
@@ -99,10 +120,11 @@ export function mount<P>(definition:FunctionDefinition<P>,tail:string) {
   }
   function clientFor(entry:Entry):Client {
     const id=entry.id,reader=data.readClient(id,entry.controller.signal);
-    return {call:reader.call,openExternal:url=>new Promise<void>((resolve,reject)=>{
+    const openLink=(kind:'openExternal'|'openBrowser')=>(url:string)=>new Promise<void>((resolve,reject)=>{
       if(!owned(id)||!sourceGesture){reject(new AppError('not_ready','Open links with a fresh click once the function is interactive.'));return;}
-      const requestId=++sequence;pending.set(requestId,{resolve,reject,cleanup:()=>{}});send({kind:'openExternal',id:requestId,entryId:id,url});
-    })};
+      const requestId=++sequence;pending.set(requestId,{resolve,reject,cleanup:()=>{}});send({kind,id:requestId,entryId:id,url});
+    });
+    return {call:reader.call,openExternal:openLink('openExternal'),openBrowser:openLink('openBrowser')};
   }
   function resolveEntry(entry:Entry) {
     try{
@@ -157,9 +179,9 @@ export function mount<P>(definition:FunctionDefinition<P>,tail:string) {
     state={error:false};static getDerivedStateFromError(){return {error:true};}componentDidCatch(error:Error){fail(error,this.props.entry);}render(){return this.state.error?null:this.props.children;}
   }
   function RuntimeRoot(_props:{revision:number}) {
-    return <InvocationQueryProvider session={data}>{entries.map(entry=><Activity key={entry.id} mode={current()===entry?'visible':'hidden'}>
-      <NavigationContext.Provider value={entry.navigate}><EntryQueryProvider entryId={entry.id} onQueryCommit={entry.onQueryCommit}><OpenExternalContext.Provider value={clientFor(entry).openExternal}><EntryHost entry={entry} visible={current()===entry}/></OpenExternalContext.Provider></EntryQueryProvider></NavigationContext.Provider>
-    </Activity>)}</InvocationQueryProvider>;
+    return <InvocationQueryProvider session={data}>{entries.map(entry=>{const client=clientFor(entry);return <Activity key={entry.id} mode={current()===entry?'visible':'hidden'}>
+      <NavigationContext.Provider value={entry.navigate}><EntryQueryProvider entryId={entry.id} onQueryCommit={entry.onQueryCommit}><OpenExternalContext.Provider value={client.openExternal}><OpenBrowserContext.Provider value={client.openBrowser}><LinkNoticeContext.Provider value={message=>notice(message,entry)}><EntryHost entry={entry} visible={current()===entry}/></LinkNoticeContext.Provider></OpenBrowserContext.Provider></OpenExternalContext.Provider></EntryQueryProvider></NavigationContext.Provider>
+    </Activity>;})}</InvocationQueryProvider>;
   }
   const isText=(el:Element|null):el is HTMLInputElement|HTMLTextAreaElement=>el instanceof HTMLTextAreaElement||(el instanceof HTMLInputElement&&['text','search','email','url','tel','password'].includes(el.type));
   function text(value:string,entry:Entry) {

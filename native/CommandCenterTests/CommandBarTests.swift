@@ -165,6 +165,11 @@ import WebKit
         func alignment(_ view:NSView)->NSRect {base.convert(view.alignmentRect(forFrame:view.frame),from:view.superview)}
         for width:CGFloat in [930,1280] {
             shell.window.setContentSize(NSSize(width:width,height:850))
+            // Empty state with long error placeholder must still span the top row.
+            shell.active=nil;shell.updateBackControl();shell.showCommandError("MISSING",message:"Update required: the local SDK runtime is unavailable or incompatible. Reinstall CommandCenter and its service.")
+            base.layoutSubtreeIfNeeded()
+            XCTAssertEqual(alignment(shell.commandFrame).width,width-24,accuracy:2)
+            shell.clearCommandError()
             for siblings in [false,true] {
                 let invocation=Invocation("SLOW","");invocation.phase = .interactive
                 if siblings{XCTAssertTrue(invocation.admitEntry("child",from:"root",depth:2,kind:"push"));invocation.phase = .interactive;invocation.siblingIndex=2;invocation.siblingCount=3}

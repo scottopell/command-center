@@ -9,6 +9,14 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
     let autocompleteButton = NSButton()
     let functionToolbar = FunctionToolbar(frame:.zero)
     let content = NSView()
+    let browserDivider = BrowserDividerView()
+    let browserPanel: BrowserPanel
+    var contentTrailingToBase: NSLayoutConstraint!
+    var contentTrailingToDivider: NSLayoutConstraint!
+    var browserWidthConstraint: NSLayoutConstraint!
+    var browserLeadingToBase: NSLayoutConstraint!
+    private(set) var browserOpen = false
+    private(set) var browserExpanded = false
     let backButton = NSButton(title:"‹ Back",target:nil,action:nil)
     let previousButton = NSButton(title:"Previous",target:nil,action:nil)
     let nextButton = NSButton(title:"Next",target:nil,action:nil)
@@ -46,13 +54,18 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
     let commandOrange = NSColor(calibratedRed:1,green:0.61,blue:0.16,alpha:1)
     let commandErrorColor = NSColor(calibratedRed:1,green:0.43,blue:0.33,alpha:1)
 
-    init(backend: Backend = Backend(), clipboardWriter: @escaping (String)->Bool = { value in NSPasteboard.general.clearContents();return NSPasteboard.general.setString(value,forType:.string) }, externalOpener: @escaping (URL)->Bool = { NSWorkspace.shared.open($0) }) {
+    init(backend: Backend = Backend(), clipboardWriter: @escaping (String)->Bool = { value in NSPasteboard.general.clearContents();return NSPasteboard.general.setString(value,forType:.string) }, externalOpener: @escaping (URL)->Bool = { NSWorkspace.shared.open($0) }, cookieReader: ChromeCookieReader = ChromeCookieReader(), defaults: UserDefaults = .standard) {
         self.backend = backend
         self.collector=DiagnosticsCollector(directory:backend.directory)
         self.externalOpener = externalOpener
         self.clipboardWriter = clipboardWriter
+        self.browserPanel = BrowserPanel(cookieReader: cookieReader, externalOpener: externalOpener, defaults: defaults)
         window = CommandCenterWindow(contentRect:NSRect(x:0,y:0,width:1280,height:850),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
         super.init()
+        browserPanel.localSourceOrigins = { [weak self] in self?.catalog.localSourceOrigins ?? [] }
+        browserPanel.onToggleExpand = { [weak self] in self?.toggleBrowserExpanded() }
+        browserPanel.onClose = { [weak self] in self?.hideBrowserPanel() }
+        browserDivider.onDragDelta = { [weak self] delta in self?.resizeBrowserPanel(by: delta) }
         functionToolbar.onLaunch={ [weak self] mnemonic in self?.launchFunction(mnemonic) }
         window.title = "CommandCenter"; window.minSize = NSSize(width:930,height:620); window.center()
         window.backgroundColor = NSColor(calibratedWhite:0.04,alpha:1)
@@ -71,13 +84,20 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching:.keyDown) { [weak self] event in
             guard let self=self, event.window === self.window else { return event }
             if event.keyCode == 53 { self.escape(); return nil }
-            if event.modifierFlags.contains(.command),event.charactersIgnoringModifiers == "[" { self.goBack(pointerResume:false);return nil }
+            if event.modifierFlags.contains(.command),event.charactersIgnoringModifiers == "[" {
+                if self.browserFocused { self.browserPanel.webView?.goBack(); return nil }
+                self.goBack(pointerResume:false);return nil
+            }
             return event
         }
         clickMonitor = NSEvent.addLocalMonitorForEvents(matching:.leftMouseDown) { [weak self] event in
             guard let self=self, event.window === self.window else { return event }
             if !self.suggestionPanel.isHidden && self.suggestionPanel.bounds.contains(self.suggestionPanel.convert(event.locationInWindow,from:nil)) { return event }
             if !self.commandFrame.bounds.contains(self.commandFrame.convert(event.locationInWindow,from:nil)) { self.hideSuggestions() }
+            if self.browserOpen && self.browserPanel.bounds.contains(self.browserPanel.convert(event.locationInWindow,from:nil)) {
+                self.pauseFunction()
+                return event
+            }
             guard let invocation=self.active else { return event }
             if self.backButton.isEnabled,self.backButton.bounds.contains(self.backButton.convert(event.locationInWindow,from:nil)) {
                 self.goBack(pointerResume:true);return nil
@@ -110,9 +130,11 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
         commandFrame.layer?.borderWidth=1;commandFrame.layer?.borderColor=commandOrange.cgColor
         command.maximumNumberOfLines=1;command.cell?.usesSingleLineMode=true
         updateCommandFeedback()
-        let bar=NSStackView(views:[backButton,previousButton,nextButton,siblingPosition,commandFrame]);bar.orientation = .horizontal;bar.alignment = .centerY;bar.spacing=6;bar.detachesHiddenViews=true
+        let bar=NSStackView(views:[backButton,previousButton,nextButton,siblingPosition,commandFrame]);bar.orientation = .horizontal;bar.alignment = .centerY;bar.distribution = .fill;bar.spacing=6;bar.detachesHiddenViews=true
         bar.edgeInsets=NSEdgeInsets(top:8,left:12,bottom:8,right:12)
-        commandFrame.setContentHuggingPriority(.defaultLow,for:.horizontal)
+        command.setContentHuggingPriority(.init(1),for:.horizontal)
+        command.setContentCompressionResistancePriority(.init(1),for:.horizontal)
+        commandFrame.setContentHuggingPriority(.init(1),for:.horizontal)
         commandFrame.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
         suggestions.orientation = .vertical;suggestions.spacing=2;suggestions.alignment = .leading
         suggestions.edgeInsets=NSEdgeInsets(top:5,left:5,bottom:5,right:5)
@@ -123,7 +145,8 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
         content.wantsLayer=true;content.layer?.backgroundColor=NSColor(calibratedWhite:0.035,alpha:1).cgColor
         overlay.font = .monospacedSystemFont(ofSize:17,weight:.medium);overlay.textColor=amber;overlay.maximumNumberOfLines=0;overlay.alignment = .center
         capture.shell=self; capture.isRichText=false;capture.isAutomaticQuoteSubstitutionEnabled=false;capture.isAutomaticDashSubstitutionEnabled=false;capture.isAutomaticSpellingCorrectionEnabled=false;capture.drawsBackground=false;capture.textColor = .clear
-        [bar,functionToolbar,content,status,stragglerNotice,capture,suggestionPanel].forEach{ $0.translatesAutoresizingMaskIntoConstraints=false;base.addSubview($0) }
+        browserDivider.isHidden=true;browserPanel.isHidden=true
+        [bar,functionToolbar,content,browserDivider,browserPanel,status,stragglerNotice,capture,suggestionPanel].forEach{ $0.translatesAutoresizingMaskIntoConstraints=false;base.addSubview($0) }
         content.addSubview(overlay);overlay.translatesAutoresizingMaskIntoConstraints=false
         backButton.target=self;backButton.action=#selector(pointerBack)
         backButton.refusesFirstResponder=true;backButton.font = .monospacedSystemFont(ofSize:12,weight:.medium)
@@ -148,6 +171,10 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
         commandFrame.addSubview(autocompleteButton);autocompleteButton.translatesAutoresizingMaskIntoConstraints=false
         suggestionPanel.addSubview(suggestions);suggestions.translatesAutoresizingMaskIntoConstraints=false
         suggestionHeight=suggestionPanel.heightAnchor.constraint(equalToConstant:10)
+        contentTrailingToBase=content.trailingAnchor.constraint(equalTo:base.trailingAnchor)
+        contentTrailingToDivider=content.trailingAnchor.constraint(equalTo:browserDivider.leadingAnchor)
+        browserWidthConstraint=browserPanel.widthAnchor.constraint(equalToConstant:560)
+        browserLeadingToBase=browserPanel.leadingAnchor.constraint(equalTo:base.leadingAnchor)
         NSLayoutConstraint.activate([
             bar.topAnchor.constraint(equalTo:base.topAnchor),bar.leadingAnchor.constraint(equalTo:base.leadingAnchor),bar.trailingAnchor.constraint(equalTo:base.trailingAnchor),bar.heightAnchor.constraint(equalToConstant:50),commandFrame.heightAnchor.constraint(equalToConstant:32),commandFrame.widthAnchor.constraint(greaterThanOrEqualToConstant:240),
             backButton.heightAnchor.constraint(equalToConstant:26),previousButton.heightAnchor.constraint(equalToConstant:26),nextButton.heightAnchor.constraint(equalToConstant:26),
@@ -156,12 +183,86 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
             suggestionPanel.topAnchor.constraint(equalTo:bar.bottomAnchor,constant:-1),suggestionPanel.leadingAnchor.constraint(equalTo:commandFrame.leadingAnchor),suggestionPanel.trailingAnchor.constraint(equalTo:commandFrame.trailingAnchor),suggestionHeight,
             suggestions.topAnchor.constraint(equalTo:suggestionPanel.topAnchor),suggestions.bottomAnchor.constraint(equalTo:suggestionPanel.bottomAnchor),suggestions.leadingAnchor.constraint(equalTo:suggestionPanel.leadingAnchor),suggestions.trailingAnchor.constraint(equalTo:suggestionPanel.trailingAnchor),
             functionToolbar.topAnchor.constraint(equalTo:bar.bottomAnchor),functionToolbar.leadingAnchor.constraint(equalTo:base.leadingAnchor),functionToolbar.trailingAnchor.constraint(equalTo:base.trailingAnchor),functionToolbar.heightAnchor.constraint(equalToConstant:34),
-            content.topAnchor.constraint(equalTo:functionToolbar.bottomAnchor),content.leadingAnchor.constraint(equalTo:base.leadingAnchor),content.trailingAnchor.constraint(equalTo:base.trailingAnchor),content.bottomAnchor.constraint(equalTo:status.topAnchor,constant:-5),
+            content.topAnchor.constraint(equalTo:functionToolbar.bottomAnchor),content.leadingAnchor.constraint(equalTo:base.leadingAnchor),contentTrailingToBase,content.bottomAnchor.constraint(equalTo:status.topAnchor,constant:-5),
+            browserDivider.topAnchor.constraint(equalTo:functionToolbar.bottomAnchor),browserDivider.bottomAnchor.constraint(equalTo:status.topAnchor,constant:-5),browserDivider.trailingAnchor.constraint(equalTo:browserPanel.leadingAnchor),browserDivider.widthAnchor.constraint(equalToConstant:5),
+            browserPanel.topAnchor.constraint(equalTo:functionToolbar.bottomAnchor),browserPanel.bottomAnchor.constraint(equalTo:status.topAnchor,constant:-5),browserPanel.trailingAnchor.constraint(equalTo:base.trailingAnchor),browserWidthConstraint,
             status.leadingAnchor.constraint(equalTo:base.leadingAnchor,constant:12),status.trailingAnchor.constraint(equalTo:stragglerNotice.leadingAnchor,constant:-12),status.bottomAnchor.constraint(equalTo:base.bottomAnchor,constant:-7),
             overlay.centerXAnchor.constraint(equalTo:content.centerXAnchor),overlay.centerYAnchor.constraint(equalTo:content.centerYAnchor),overlay.widthAnchor.constraint(lessThanOrEqualTo:content.widthAnchor,constant:-70),
             stragglerNotice.trailingAnchor.constraint(equalTo:base.trailingAnchor,constant:-12),stragglerNotice.centerYAnchor.constraint(equalTo:status.centerYAnchor),
             capture.leadingAnchor.constraint(equalTo:base.leadingAnchor),capture.bottomAnchor.constraint(equalTo:base.bottomAnchor),capture.widthAnchor.constraint(equalToConstant:1),capture.heightAnchor.constraint(equalToConstant:1)
         ]); updateSuggestions()
+    }
+    var browserFocused: Bool {
+        guard browserOpen, let responder = window.firstResponder as? NSView else { return false }
+        return responder === browserPanel || responder.isDescendant(of: browserPanel)
+    }
+    func openBrowser(_ url: URL) {
+        if !browserOpen {
+            browserOpen = true
+            browserExpanded = false
+            browserPanel.setExpanded(false)
+            content.isHidden = false
+            browserDivider.isHidden = false
+            browserPanel.isHidden = false
+            if let base = window.contentView {
+                let target = max(440, min(base.bounds.width * 0.50, base.bounds.width - 360))
+                browserWidthConstraint.constant = target
+            }
+            browserLeadingToBase.isActive = false
+            browserWidthConstraint.isActive = true
+            contentTrailingToBase.isActive = false
+            contentTrailingToDivider.isActive = true
+            window.contentView?.layoutSubtreeIfNeeded()
+        }
+        browserPanel.open(url: url)
+    }
+    func toggleBrowserExpanded() {
+        setBrowserExpanded(!browserExpanded)
+    }
+    func setBrowserExpanded(_ expanded: Bool) {
+        guard browserOpen, browserExpanded != expanded else { return }
+        browserExpanded = expanded
+        browserPanel.setExpanded(expanded)
+        if expanded {
+            pauseFunction()
+            contentTrailingToDivider.isActive = false
+            contentTrailingToBase.isActive = false
+            browserWidthConstraint.isActive = false
+            browserLeadingToBase.isActive = true
+            content.isHidden = true
+            browserDivider.isHidden = true
+        } else {
+            browserLeadingToBase.isActive = false
+            browserWidthConstraint.isActive = true
+            contentTrailingToBase.isActive = false
+            contentTrailingToDivider.isActive = true
+            content.isHidden = false
+            browserDivider.isHidden = false
+        }
+        window.contentView?.layoutSubtreeIfNeeded()
+    }
+    @objc func closeBrowser() {
+        browserPanel.close()
+        hideBrowserPanel()
+    }
+    private func hideBrowserPanel() {
+        guard browserOpen else { return }
+        browserOpen = false
+        browserExpanded = false
+        browserPanel.setExpanded(false)
+        browserLeadingToBase.isActive = false
+        browserWidthConstraint.isActive = true
+        contentTrailingToDivider.isActive = false
+        contentTrailingToBase.isActive = true
+        content.isHidden = false
+        browserDivider.isHidden = true
+        browserPanel.isHidden = true
+        window.contentView?.layoutSubtreeIfNeeded()
+    }
+    private func resizeBrowserPanel(by delta: CGFloat) {
+        guard browserOpen, !browserExpanded, let base = window.contentView else { return }
+        let maxWidth = max(360, base.bounds.width - 360)
+        browserWidthConstraint.constant = max(360, min(maxWidth, browserWidthConstraint.constant + delta))
     }
     var commandFocused: Bool {
         if window.firstResponder === command { return true }
@@ -276,6 +377,7 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
         if let reason=runtimeError ?? catalog.commands.first(where:{$0.mnemonic==parsed.mnemonic})?.unavailableReason {showCommandError(parsed.mnemonic,message:reason);return}
         if catalog.commands.first(where:{$0.mnemonic==parsed.mnemonic})?.apiEpoch != sdkRuntime.manifest.apiEpoch {showCommandError(parsed.mnemonic,message:"Update required: rebuild this function for API epoch \(sdkRuntime.manifest.apiEpoch).");return}
         clearCommandError()
+        if browserExpanded { setBrowserExpanded(false) }
         let submitted=command.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
         retire();window.functionCanOwnFocus=false;let invocation=Invocation(parsed.mnemonic,parsed.tail,commandText:submitted,started:acceptedAt,commands:catalog.commands);active=invocation;launched+=1
         invocation.apiEpoch=sdkRuntime.manifest.apiEpoch
@@ -352,6 +454,7 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
     }
     func resumeFunction() {
         hideSuggestions()
+        if browserExpanded { setBrowserExpanded(false) }
         guard let invocation=active,invocation.phase != .error else { window.makeFirstResponder(capture);return }
         invocation.ownsInput=true
         if invocation.phase == .interactive {
@@ -392,7 +495,7 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
             return
         }
         guard message["entryId"] as? String == i.entryID else {
-            if let id=message["id"] as? Int,kind == "openExternal" {
+            if let id=message["id"] as? Int,kind == "openExternal" || kind == "openBrowser" {
                 reply(id,["ok":false,"error":["code":"not_current","message":"This screen no longer has UI authority."]],generation)
             }
             return
@@ -413,6 +516,12 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
             guard let raw=message["url"] as? String,let url=ExternalLinks.allowed(raw,localOrigins:catalog.localSourceOrigins) else{reply(id,["ok":false,"error":["code":"invalid_url","message":"Only HTTPS sources and registered local sources can be opened."]],generation);return}
             let opened=externalOpener(url)
             reply(id,opened ? ["ok":true,"result":NSNull()] : ["ok":false,"error":["code":"unavailable","message":"The system could not open this link."]],generation)
+        case "openBrowser":
+            guard let id=message["id"] as? Int else{return}
+            guard i.allowsMutation else{reply(id,["ok":false,"error":["code":"not_ready","message":"Open links after the function is interactive."]],generation);return}
+            guard let raw=message["url"] as? String,let url=ExternalLinks.allowed(raw,localOrigins:catalog.localSourceOrigins) else{reply(id,["ok":false,"error":["code":"invalid_url","message":"Only HTTPS sources and registered local sources can be opened."]],generation);return}
+            openBrowser(url)
+            reply(id,["ok":true,"result":NSNull()],generation)
         case "viewReady":
             guard i.phase == .resolving,!i.viewReady,message["transitionToken"] as? String == i.transitionToken else{return}
             var phases=message["phases"] as? [String:Double] ?? [:];phases["nativeReadyMs"]=i.measurement?.elapsedMs ?? 0

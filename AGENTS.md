@@ -1,6 +1,6 @@
 # CommandCenter
 
-Native AppKit command shell, disposable WebKit/React function views, and a separate local Function Worker service. Built-ins are DRQS, HOST, SLOW and STRAG.
+Native AppKit command shell, disposable WebKit/React function views, and a separate local Function Worker service. Built-ins are DRQS, HOST, LINK, SLOW and STRAG.
 
 - Keep the public function API narrow: metadata, synchronous preparation and View; ordinary controls and cleanup.
 - Preserve focus-dependent Escape, fresh invocations and the native input handoff boundary.
