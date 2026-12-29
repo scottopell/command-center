@@ -1,6 +1,8 @@
 import {useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import './reading-find.css';
 
+const ordinaryHighlightLimit=200;
+
 // The caller passes only displayed text to highlight, in reading order. No DOM scan or query work.
 export function useReadingFind(render:(highlight:(text:string)=>ReactNode)=>ReactNode,{currentClass='reading-find-current',collapsible=false}={}){
   const [find,setFind]=useState({text:'',index:0});
@@ -19,7 +21,9 @@ export function useReadingFind(render:(highlight:(text:string)=>ReactNode)=>Reac
     const parts:ReactNode[]=[];
     let offset=0;
     for(const {0:hit,index} of text.matchAll(pattern)){
-      const active=matchCount++===find.index;
+      const ordinal=matchCount++,active=ordinal===find.index;
+      // Count every hit, but render the unpainted hits as part of the original text.
+      if(!active&&ordinal>=ordinaryHighlightLimit)continue;
       parts.push(text.slice(offset,index),<mark key={index} className={active?`reading-find-match ${currentClass}`:'reading-find-match'} ref={active?currentMatch:undefined}>{hit}</mark>);
       offset=index+hit.length;
     }
