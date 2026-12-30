@@ -1,8 +1,11 @@
 import React, { Activity, Component, createContext, useContext, useEffect, useLayoutEffect } from 'react';
 import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
 import { z } from 'zod';
 import { AppError } from './contracts.ts';
 import { InvocationQueries, InvocationQueryProvider, EntryQueryProvider, type ReadClient, type QueryTransportOptions } from './queries.tsx';
+import { EntryPresentationContext, invalidateAfterCommit, type EntryPresentation } from './query-session.tsx';
+import { functionTarget } from './function-navigation.ts';
 import { capturePosition, restorePosition, type ReturnPosition } from './viewport.ts';
 import {snapshotSequence,adjacent,type SequenceInput,type SiblingSequence} from './sequence.ts';
 
@@ -15,11 +18,6 @@ export type ScreenRegistry=Record<string,ScreenDefinition<any,any>>;
 // REQ-FF-001, REQ-NV-001: inference comes from resolution; typed destinations are immutable metadata.
 export function defineFunction<R extends(ctx:CommandContext)=>any,S extends ScreenRegistry={}>(definition:{mnemonic:string;title:string;prepare:R & (ReturnType<R> extends PromiseLike<unknown>?never:unknown);View:React.ComponentType<NoInfer<ReturnType<R>>>;screens?:S}){return definition;}
 export function defineScreen<I extends z.ZodType>(definition:{params:I;View:React.ComponentType<z.output<I>>}):ScreenDefinition<z.output<I>,I>{return Object.freeze(definition);}
-const OpenExternalContext=createContext<((url:string)=>Promise<void>)|null>(null);
-export function useOpenExternal(){const open=useContext(OpenExternalContext);if(!open)throw new Error('Source links require an active entry');return open;}
-const OpenBrowserContext=createContext<((url:string)=>Promise<void>)|null>(null);
-export function useOpenBrowser(){const open=useContext(OpenBrowserContext);if(!open)throw new Error('Browser links require an active entry');return open;}
-const LinkNoticeContext=createContext<((message:string)=>void)|null>(null);
 export interface LinkProps extends Omit<React.AnchorHTMLAttributes<HTMLAnchorElement>,'href'|'target'|'rel'|'onClick'|'onError'> {
   href:string;
   external?:boolean;
@@ -27,49 +25,76 @@ export interface LinkProps extends Omit<React.AnchorHTMLAttributes<HTMLAnchorEle
   children?:React.ReactNode;
 }
 export function Link({href,external=false,onError,className,children,...rest}:LinkProps) {
-  const openBrowser=useOpenBrowser(),openExternal=useOpenExternal(),report=useContext(LinkNoticeContext);
+  const scope=useContext(PresentationContext);
+  if(!scope)throw new Error('Browser links require an active entry');
   return <a {...rest} href={href} className={className?`link ${className}`:'link'} onClick={event=>{
     event.preventDefault();
-    const open=external||event.metaKey?openExternal:openBrowser;
+    const open=external||event.metaKey?scope.openExternal:scope.openBrowser;
     void open(href).catch(err=>{
       const error=err instanceof Error?err:new Error(String(err));
       if(onError)onError(error);
-      else report?.(error.message);
+      else scope.reportLinkError(error.message);
     });
   }}>{children??href}</a>;
 }
 export function defineScreens<S extends ScreenRegistry>(screens:S):Readonly<S>{return Object.freeze(screens);}
+type FunctionNavigation={pushFunction(name:string,options?:{tail?:string}):void};
 type NavigationIntent='push'|'replace'|'collection';
 type Navigation<S extends ScreenRegistry>={pushSequence<K extends keyof S&string>(screen:K,sequence:SequenceInput<z.input<S[K]['params']>>):void;push<K extends keyof S&string>(screen:K,params:z.input<S[K]['params']>):void;replace<K extends keyof S&string>(screen:K,params:z.input<S[K]['params']>):void};
-const NavigationContext=createContext<((registry:ScreenRegistry,intent:NavigationIntent,screen:string,params:unknown)=>void)|null>(null);
+const PresentationContext=createContext<Presentation|null>(null);
+export function useOpenExternal(){const scope=useContext(PresentationContext);if(!scope)throw new Error('Source links require an active entry');return scope.openExternal;}
+export function useOpenBrowser(){const scope=useContext(PresentationContext);if(!scope)throw new Error('Browser links require an active entry');return scope.openBrowser;}
+export function useFunctionNavigation():FunctionNavigation{const scope=useContext(PresentationContext);if(!scope)throw new Error('Navigation requires an entry provider.');return scope.functions;}
 export function useNavigation<S extends ScreenRegistry>(screens:S):Navigation<S>{
-  const navigate=useContext(NavigationContext);if(!navigate)throw new Error('Navigation requires an entry provider.');
+  const scope=useContext(PresentationContext);if(!scope)throw new Error('Navigation requires an entry provider.');
+  const {navigate}=scope;
   return {pushSequence:(name,sequence)=>navigate(screens,'collection',name,sequence),push:(name,params)=>navigate(screens,'push',name,params),replace:(name,params)=>navigate(screens,'replace',name,params)};
 }
 interface Host {
-  reply(id:number,body:any):void;handoff(segments:string[]):void;activate():void;pause():void;dispose():void;
-  admitEntry(entryId:string):void;back():void;step(direction:-1|1):void;selectAllDisplay(entryId:string):void;diagnostics():unknown;
+  reply(id:number,body:any):void;handoff(segments:string[],token?:string):void;activate(token?:string):void;pause():void;dispose():void;
+  admitEntry(entryId:string):void;back():boolean;step(direction:-1|1):void;selectAllDisplay(entryId:string):void;diagnostics():unknown;
+  cover():void;reveal(token:string):void;refuseEntry(message:string):void;ownerCommitted():void;
 }
 declare global {interface Window {webkit?:{messageHandlers:{commandCenter:{postMessage(message:unknown):void}}};commandCenterHost:Host}}
-type Entry={transitionToken:string;createdAt:number;transitionAt:number;preparedAt:number|null;interactiveAt:number|null;id:string;name:string;params:unknown;siblings?:SiblingSequence;screen?:ScreenDefinition<any,any>;controller:AbortController;phase:'resolving'|'prepared'|'interactive'|'error'|'retired';props?:any;error?:string;viewport:HTMLElement|null;target:HTMLElement|null;position:ReturnPosition|null;restoring:boolean;needsRevalidation:boolean;preparedSent:boolean;notice:string;onQueryCommit:()=>void;navigate:(registry:ScreenRegistry,intent:NavigationIntent,name:string,params:unknown)=>void};
+type Presentation=EntryPresentation&{
+  functions:FunctionNavigation;openExternal:Client['openExternal'];openBrowser:Client['openBrowser'];
+  reportLinkError:(message:string)=>void;onQueryCommit:()=>void;
+  navigate:(registry:ScreenRegistry,intent:NavigationIntent,name:string,params:unknown)=>void;
+};
+type Entry={transitionToken:string;createdAt:number;transitionAt:number;preparedAt:number|null;interactiveAt:number|null;id:string;name:string;params:unknown;siblings?:SiblingSequence;screen?:ScreenDefinition<any,any>;phase:'resolving'|'prepared'|'interactive'|'error'|'retired';props?:any;error?:string;viewport:HTMLElement|null;target:HTMLElement|null;position:ReturnPosition|null;restoring:boolean;needsRevalidation:boolean;ready:boolean;notice:string;presentation:Presentation};
+type PendingNavigation={intent:'function'}|{intent:'back';entryId:string;token:string}|{intent:'push'|'replace';next:Entry};
+const fallbackNotice='The previous item is no longer in this list. Position restored to a nearby item.';
 
 // This runtime is private to one disposable document. Screen lifetime is framework-owned.
 export function mount<P>(definition:FunctionDefinition<P>,tail:string) {
   const rootElement=document.getElementById('root')!,root=createRoot(rootElement);
-  let disposed=false,interactive=false,sourceGesture=false,sequence=0,entrySequence=0,transitionSequence=0,revision=0;
+  // Epoch 1 alone does not imply support: older Shells silently drop these requests.
+  const capabilities=new URLSearchParams(location.search);
+  const retainedNavigation=capabilities.get('retainedNavigation')==='1';
+  const browserLinksAdvertised=capabilities.get('openBrowser')==='1';
+  let disposed=false,covered=false,interactive=false,sequence=0,entrySequence=0,transitionSequence=0,revision=0;
+  let sourceGesture:object|null=null;
   let entries:Entry[]=[];
-  let pendingNavigation:{entryId:string;intent:'push'|'replace'|'back';next?:Entry}|null=null;
+  let pendingNavigation:PendingNavigation|null=null;
   const pending=new Map<number,{resolve:(v:any)=>void;reject:(e:Error)=>void;cleanup:()=>void}>();
   const send=(message:object)=>{if(!disposed)window.webkit?.messageHandlers.commandCenter.postMessage(message);};
   const current=()=>entries.at(-1);
-  const owned=(id:string)=>!disposed&&interactive&&!pendingNavigation&&current()?.id===id&&current()?.phase==='interactive';
+  const visible=(entry:Entry)=>!disposed&&!covered&&current()===entry;
+  const owned=(id:string)=>!disposed&&!covered&&interactive&&!pendingNavigation&&current()?.id===id&&current()?.phase==='interactive';
+  function clearGestures(){sourceGesture=null;selectionGesture=null;}
+  function discardPending(){if(pendingNavigation&&'next' in pendingNavigation)retireEntry(pendingNavigation.next);pendingNavigation=null;}
   const request=(fn:string,op:string,input:unknown,options:QueryTransportOptions)=>new Promise<unknown>((resolve,reject)=>{
     if(disposed){reject(new AppError('retired','This invocation has retired.'));return;}
+    if(options.signal?covered:!owned(options.entryId)){
+      reject(new AppError(options.signal?'cancelled':'not_ready',options.signal?'This read is no longer needed.':'Only the active interactive screen can submit an action.'));return;
+    }
     if(options.signal?.aborted){reject(new AppError('cancelled','This read is no longer needed.'));return;}
     const id=++sequence,abort=()=>{const waiter=pending.get(id);if(!waiter)return;pending.delete(id);waiter.cleanup();reject(new AppError('cancelled','This read is no longer needed.'));};
     const cleanup=()=>options.signal?.removeEventListener('abort',abort);
     pending.set(id,{resolve,reject,cleanup});options.signal?.addEventListener('abort',abort,{once:true});
-    send({kind:'rpc',id,function:fn,operation:op,input,entryId:options.entryId});
+    // Read descriptors can outlive their screen in the shared cache; only writes carry UI authority.
+    const transitionToken=options.signal?undefined:current()!.transitionToken;
+    send({kind:'rpc',id,function:fn,operation:op,input,entryId:options.entryId,...(transitionToken===undefined?{}:{transitionToken})});
   });
   const data=new InvocationQueries({request,isInteractive:owned});
   function initial(entry:Entry):HTMLElement {
@@ -80,51 +105,94 @@ export function mount<P>(definition:FunctionDefinition<P>,tail:string) {
     if(!el.isConnected||el.matches(':disabled,[inert]')||el.closest('[inert]')||!el.getClientRects().length||style.visibility==='hidden'||style.display==='none'||el.tabIndex<0)throw new Error('Initial focus destination is hidden, disabled, detached, or not focusable');
     return el;
   }
-  function fail(error:unknown,entry:Entry) {
-    if(disposed||current()!==entry||entry.phase==='retired')return;
-    interactive=false;entry.phase='error';entry.error=error instanceof Error?error.message:String(error);
-    send({kind:'error',entryId:entry.id,message:entry.error});
+  function fail(error:unknown,entry:Entry,token=entry.transitionToken) {
+    if(disposed||entry.transitionToken!==token||entry.phase==='retired')return;
+    entry.phase='error';entry.error=error instanceof Error?error.message:String(error);
+    if(visible(entry)){
+      interactive=false;
+      // A live entry can fail after it requests Back. Native can still admit that pop.
+      if(pendingNavigation?.intent!=='back')discardPending();
+      clearGestures();send({kind:'error',entryId:entry.id,transitionToken:token,message:entry.error});
+      render();
+    }
   }
   function notice(message:string,entry=current()) {
-    if(!entry||disposed||current()!==entry)return;
-    entry.notice=message;send({kind:'refused',entryId:entry.id,message});render();
+    if(!entry||!visible(entry))return;
+    entry.notice=message;send({kind:'refused',entryId:entry.id,transitionToken:entry.transitionToken,message});render();
   }
   function correct(entry:Entry,claimFocus=false) {
-    if(current()!==entry||!entry.viewport||!entry.position?.correcting)return;
+    if(!visible(entry)||!entry.viewport||!entry.position?.correcting)return;
     const result=restorePosition(entry.viewport,entry.position,initial(entry),claimFocus);
     entry.target=result.target;
-    if(result.fallback&&!entry.notice){entry.notice='The previous item is no longer in this list. Position restored to a nearby item.';render();}
+    if(result.fallback&&entry.notice!==fallbackNotice){entry.notice=fallbackNotice;render();}
   }
-  function prepare(entry:Entry) {
-    if(disposed||current()!==entry||entry.phase==='error'||entry.phase==='retired'||entry.preparedSent)return;
+  function prepare(entry:Entry,token:string) {
+    if(!visible(entry)||entry.transitionToken!==token||entry.phase!=='resolving')return;
     try{
       entry.target=initial(entry);
-      if(entry.restoring)correct(entry,false);
-      entry.phase='prepared';entry.preparedAt=performance.now();entry.preparedSent=true;
-      const token=entry.transitionToken;
+      if(entry.restoring)correct(entry);
+      entry.phase='prepared';entry.preparedAt=performance.now();
+      let checkpoint:ReturnType<typeof setTimeout>|undefined;
       // Hidden views may await rendering on return. A timer must not substitute for a frame.
       const frame=requestAnimationFrame(()=>{
-        setTimeout(()=>{
-          if(disposed||current()!==entry||entry.transitionToken!==token||entry.phase==='retired'||entry.phase==='error')return;
-          try{const destination=initial(entry);if(entry.restoring)correct(entry,false);else entry.target=destination;send({kind:'viewReady',entryId:entry.id,transitionToken:token,renderOpportunity:'frame',visibility:document.visibilityState,phases:{preparedMs:Math.round(entry.preparedAt!-entry.transitionAt),checkpointMs:Math.round(performance.now()-entry.transitionAt)}});publishSiblings();}catch(error){fail(error,entry);}
+        checkpoint=setTimeout(()=>{
+          if(!visible(entry)||entry.transitionToken!==token||entry.phase!=='prepared')return;
+          try{
+            entry.target=initial(entry);if(entry.restoring)correct(entry);
+            entry.ready=true;
+            send({kind:'viewReady',entryId:entry.id,transitionToken:token,renderOpportunity:'frame',visibility:document.visibilityState,phases:{preparedMs:Math.round(entry.preparedAt!-entry.transitionAt),checkpointMs:Math.round(performance.now()-entry.transitionAt)}});publishSiblings();
+          }catch(error){fail(error,entry,token);}
         },0);
       });
-      entry.controller.signal.addEventListener('abort',()=>cancelAnimationFrame(frame),{once:true});
-    }catch(error){fail(error,entry);}
+      return ()=>{cancelAnimationFrame(frame);clearTimeout(checkpoint);};
+    }catch(error){fail(error,entry,token);}
+  }
+  function makePresentation(id:string):Presentation {
+    // A callback from a previous display of the same entry cannot regain UI authority on Back.
+    const isCurrent=()=>{const entry=current();return !!entry&&visible(entry)&&entry.presentation===scope&&entry.phase!=='error';};
+    const canAct=()=>isCurrent()&&owned(id);
+    const openLink=(kind:'openExternal'|'openBrowser')=>(url:string)=>new Promise<void>((resolve,reject)=>{
+      if(!canAct()||!sourceGesture){reject(new AppError('not_ready','Open links with a fresh click once the function is interactive.'));return;}
+      const requestId=++sequence;
+      // The first side-panel Shell answers this request but doesn't advertise support.
+      // Only unadvertised browser opens need a deadline for hosts that ignore them.
+      const timeout=kind==='openBrowser'&&!browserLinksAdvertised?setTimeout(()=>{
+        if(pending.delete(requestId))reject(new AppError('unavailable','Opening links in the side panel requires a newer CommandCenter app.'));
+      },1000):undefined;
+      pending.set(requestId,{resolve,reject,cleanup:()=>clearTimeout(timeout)});
+      send({kind,id:requestId,entryId:id,transitionToken:current()!.transitionToken,url});
+    });
+    const scope:Presentation={isCurrent,canAct,
+      functions:{pushFunction:(name,options)=>{
+        if(!canAct())return;
+        if(!retainedNavigation){notice('Opening another function requires a newer CommandCenter app.');return;}
+        let target:ReturnType<typeof functionTarget>;
+        try{target=functionTarget(name,options);}catch{if(canAct())notice('Invalid function target.');return;}
+        if(!canAct())return;
+        pendingNavigation={intent:'function'};clearGestures();
+        send({kind:'pushFunction',entryId:id,transitionToken:current()!.transitionToken,...target});
+      }},
+      openExternal:openLink('openExternal'),openBrowser:openLink('openBrowser'),
+      reportLinkError:message=>{if(isCurrent())notice(message);},
+      onQueryCommit:()=>{
+        const entry=current();if(!entry||!isCurrent()||(entry.phase!=='interactive'&&entry.phase!=='prepared'))return;
+        try{correct(entry,canAct());}catch(error){notice(error instanceof Error?error.message:String(error),entry);}
+      },
+      navigate:(registry,intent,destination,input)=>{if(canAct())navigate(registry,intent,destination,input,canAct);},
+    };
+    return scope;
   }
   function makeEntry(name:string,params:unknown,screen?:ScreenDefinition<any,any>):Entry {
-    const id=screen?`entry-${++entrySequence}`:'root';
-    return {transitionToken:screen?`transition-${++transitionSequence}`:'root',createdAt:performance.now(),transitionAt:performance.now(),preparedAt:null,interactiveAt:null,id,name,params,screen,controller:new AbortController(),phase:'resolving',viewport:null,target:null,position:null,restoring:false,needsRevalidation:false,preparedSent:false,notice:'',
-      onQueryCommit:()=>{const entry=entries.find(e=>e.id===id);if(entry&&current()===entry&&(entry.phase==='interactive'||entry.phase==='prepared'))try{correct(entry,owned(id));}catch(error){notice(error instanceof Error?error.message:String(error),entry);}},
-      navigate:(registry,intent,destination,input)=>navigate(id,registry,intent,destination,input)};
+    const id=screen?`entry-${++entrySequence}`:'root',transitionToken=screen?`transition-${++transitionSequence}`:'root';
+    return {transitionToken,createdAt:performance.now(),transitionAt:performance.now(),preparedAt:null,interactiveAt:null,id,name,params,screen,phase:'resolving',viewport:null,target:null,position:null,restoring:false,needsRevalidation:false,ready:false,notice:'',presentation:makePresentation(id)};
   }
-  function clientFor(entry:Entry):Client {
-    const id=entry.id,reader=data.readClient(id,entry.controller.signal);
-    const openLink=(kind:'openExternal'|'openBrowser')=>(url:string)=>new Promise<void>((resolve,reject)=>{
-      if(!owned(id)||!sourceGesture){reject(new AppError('not_ready','Open links with a fresh click once the function is interactive.'));return;}
-      const requestId=++sequence;pending.set(requestId,{resolve,reject,cleanup:()=>{}});send({kind,id:requestId,entryId:id,url});
-    });
-    return {call:reader.call,openExternal:openLink('openExternal'),openBrowser:openLink('openBrowser')};
+  function restoreEntry(entry:Entry,token:string) {
+    entry.transitionToken=token;entry.presentation=makePresentation(entry.id);
+    entry.transitionAt=performance.now();entry.preparedAt=null;entry.interactiveAt=null;entry.ready=false;
+    entry.target=null;entry.restoring=true;entry.needsRevalidation=true;
+    if(entry.position)entry.position.correcting=true;
+    if(entry.error!==undefined)fail(entry.error,entry,token);
+    else {entry.phase='resolving';render();}
   }
   function resolveEntry(entry:Entry) {
     try{
@@ -134,26 +202,32 @@ export function mount<P>(definition:FunctionDefinition<P>,tail:string) {
     }catch(error){fail(error,entry);}
   }
   function retireEntry(entry:Entry) {
-    entry.phase='retired';entry.controller.abort();entry.siblings=undefined;entry.viewport=null;entry.target=null;entry.position=null;entry.props=undefined;entry.error=undefined;entry.notice='';
+    entry.phase='retired';entry.siblings=undefined;entry.viewport=null;entry.target=null;entry.position=null;entry.props=undefined;entry.error=undefined;entry.notice='';
   }
   function requestEntry(intent:'push'|'replace'|'back',next?:Entry) {
-    const from=current();if(!from||disposed||pendingNavigation)return;
-    if(intent==='push'&&entries.length>=4){notice('Navigation limit reached (4 screens). Go Back before opening another nested screen.',from);return;}
-    if(intent==='back'&&entries.length===1)return;
+    const from=current();
+    if(!from||!visible(from)||pendingNavigation||(intent!=='back'&&!owned(from.id)))return false;
+    if(intent==='push'&&entries.length>=4){notice('Navigation limit reached (4 screens). Go Back before opening another nested screen.',from);return false;}
+    if(intent==='back'&&entries.length===1)return false;
     const target=intent==='back'?entries[entries.length-2]:next!;
-    if(intent==='back')target.transitionToken=`transition-${++transitionSequence}`;
-    pendingNavigation={entryId:target.id,intent,next};interactive=false;sourceGesture=false;
-    send({kind:'entryRequest',entryId:target.id,fromEntryId:from.id,depth:entries.length+(intent==='push'?1:intent==='back'?-1:0),intent,transitionToken:target.transitionToken,transitionKind:intent==='replace'&&target.siblings?'sibling':intent});
+    const token=intent==='back'?`transition-${++transitionSequence}`:target.transitionToken;
+    pendingNavigation=intent==='back'?{intent,entryId:target.id,token}:{intent,next:target};clearGestures();
+    send({kind:'entryRequest',entryId:target.id,fromEntryId:from.id,fromTransitionToken:from.transitionToken,depth:entries.length+(intent==='push'?1:intent==='back'?-1:0),intent,transitionToken:token,transitionKind:intent==='replace'&&target.siblings?'sibling':intent});
+    return true;
   }
-  function navigate(origin:string,registry:ScreenRegistry,intent:NavigationIntent,name:string,input:unknown) {
-    if(!owned(origin))return;
+  function navigate(registry:ScreenRegistry,intent:NavigationIntent,name:string,input:unknown,canAct:()=>boolean) {
     if(registry!==definition.screens){notice('Navigation registry does not belong to this function.');return;}
     const screen=registry[name];if(!Object.hasOwn(registry,name)||!screen){notice('Unknown screen destination.');return;}
     if(intent==='collection'){
-      try{const siblings=snapshotSequence(name,screen.params,input as SequenceInput<unknown>),item=siblings.items[siblings.index];const entry=makeEntry(name,structuredClone(item.params),screen);entry.siblings=siblings;requestEntry('push',entry);}catch{notice('Invalid collection: use unique keys, a selected item and valid bounded destination parameters.');}
+      try{
+        const siblings=snapshotSequence(name,screen.params,input as SequenceInput<unknown>),item=siblings.items[siblings.index];
+        if(!canAct())return;
+        const entry=makeEntry(name,structuredClone(item.params),screen);entry.siblings=siblings;requestEntry('push',entry);
+      }catch{if(canAct())notice('Invalid collection: use unique keys, a selected item and valid bounded destination parameters.');}
       return;
     }
-    const parsed=screen.params.safeParse(input);if(!parsed.success){notice('Invalid screen parameters.');return;}
+    const parsed=screen.params.safeParse(input);if(!canAct())return;
+    if(!parsed.success){notice('Invalid screen parameters.');return;}
     requestEntry(intent,makeEntry(name,parsed.data,screen));
   }
   // REQ-NV-011/012: one adjacent replacement; plain navigation never inherits context.
@@ -163,25 +237,33 @@ export function mount<P>(definition:FunctionDefinition<P>,tail:string) {
     const screen=definition.screens![siblings.screen],entry=makeEntry(siblings.screen,structuredClone(siblings.items[siblings.index].params),screen);
     entry.siblings=siblings;requestEntry('replace',entry);
   }
-  function publishSiblings(){const entry=current();if(entry)send({kind:'siblings',entryId:entry.id,index:entry.siblings?entry.siblings.index+1:0,count:entry.siblings?.items.length??0});}
+  function publishSiblings(){const entry=current();if(entry&&visible(entry))send({kind:'siblings',entryId:entry.id,transitionToken:entry.transitionToken,index:entry.siblings?entry.siblings.index+1:0,count:entry.siblings?.items.length??0});}
   function render() {if(!disposed)root.render(<RuntimeRoot revision={++revision}/>);}
-  function EntryHost({entry,visible}:{entry:Entry;visible:boolean}) {
-    useLayoutEffect(()=>{if(visible&&entry.props!==undefined&&!entry.error)prepare(entry);},[visible,entry.props,entry.error,entry.transitionAt]);
+  function EntryHost({entry,shown}:{entry:Entry;shown:boolean}) {
+    const {transitionToken:token,props,error,presentation}=entry;
+    useLayoutEffect(()=>{if(shown&&props!==undefined&&error===undefined)return prepare(entry,token);},[shown,props,error,token]);
     // Passive child subscriptions have reattached before this parent Effect.
-    useEffect(()=>{if(visible&&current()===entry&&entry.props!==undefined&&entry.needsRevalidation){entry.needsRevalidation=false;void data.revalidateVisible();}},[visible,entry.props,entry.transitionAt]);
-    return <div className="entry-viewport" data-entry-id={entry.id} ref={element=>{entry.viewport=element;}} inert={!visible}>
+    useEffect(()=>{if(shown&&presentation.isCurrent()&&props!==undefined&&entry.needsRevalidation){entry.needsRevalidation=false;void data.revalidateVisible();}},[shown,props,presentation]);
+    return <div className="entry-viewport" data-entry-id={entry.id} ref={element=>{entry.viewport=element;}} inert={!shown}>
       {entry.notice&&<div className="entry-notice" role="status">{entry.notice}</div>}
-      {entry.props!==undefined&&!entry.error?<EntryBoundary entry={entry}><EntryView entry={entry}/></EntryBoundary>:<div className="entry-loading">{entry.error??'Loading…'}</div>}
+      {props!==undefined&&error===undefined?<EntryBoundary entry={entry} token={token}><EntryView entry={entry}/></EntryBoundary>:<div className="entry-loading">{error??'Loading…'}</div>}
     </div>;
   }
   function EntryView({entry}:{entry:Entry}) {const View=entry.screen?.View??definition.View;return <View {...entry.props}/>;}
-  class EntryBoundary extends Component<{entry:Entry;children:React.ReactNode},{error:boolean}> {
-    state={error:false};static getDerivedStateFromError(){return {error:true};}componentDidCatch(error:Error){fail(error,this.props.entry);}render(){return this.state.error?null:this.props.children;}
+  class EntryBoundary extends Component<{entry:Entry;token:string;children:React.ReactNode},{error:boolean}> {
+    state={error:false};static getDerivedStateFromError(){return {error:true};}componentDidCatch(error:Error){fail(error,this.props.entry,this.props.token);}render(){return this.state.error?null:this.props.children;}
   }
   function RuntimeRoot(_props:{revision:number}) {
-    return <InvocationQueryProvider session={data}>{entries.map(entry=>{const client=clientFor(entry);return <Activity key={entry.id} mode={current()===entry?'visible':'hidden'}>
-      <NavigationContext.Provider value={entry.navigate}><EntryQueryProvider entryId={entry.id} onQueryCommit={entry.onQueryCommit}><OpenExternalContext.Provider value={client.openExternal}><OpenBrowserContext.Provider value={client.openBrowser}><LinkNoticeContext.Provider value={message=>notice(message,entry)}><EntryHost entry={entry} visible={current()===entry}/></LinkNoticeContext.Provider></OpenBrowserContext.Provider></OpenExternalContext.Provider></EntryQueryProvider></NavigationContext.Provider>
-    </Activity>;})}</InvocationQueryProvider>;
+    return <InvocationQueryProvider session={data}>{entries.map(entry=>{
+      const shown=visible(entry),scope=entry.presentation;
+      return <Activity key={entry.id} mode={shown?'visible':'hidden'}>
+        <PresentationContext.Provider value={scope}>
+          <EntryPresentationContext.Provider value={scope}>
+            <EntryQueryProvider entryId={entry.id} onQueryCommit={scope.onQueryCommit}><EntryHost entry={entry} shown={shown}/></EntryQueryProvider>
+          </EntryPresentationContext.Provider>
+        </PresentationContext.Provider>
+      </Activity>;
+    })}</InvocationQueryProvider>;
   }
   const isText=(el:Element|null):el is HTMLInputElement|HTMLTextAreaElement=>el instanceof HTMLTextAreaElement||(el instanceof HTMLInputElement&&['text','search','email','url','tel','password'].includes(el.type));
   function text(value:string,entry:Entry) {
@@ -201,26 +283,66 @@ export function mount<P>(definition:FunctionDefinition<P>,tail:string) {
     if(!next||!isText(next)||next.readOnly)throw new Error('Buffered Tab reached an unsupported destination; only ordinary text fields are supported while loading');
     entry.target=next;next.focus();
   }
+  function readyEntry(token?:string){
+    const entry=current();
+    if(!entry||!visible(entry)||!entry.ready||(entry.phase!=='prepared'&&entry.phase!=='interactive')||(token!==undefined&&token!==entry.transitionToken))throw new Error('No current prepared entry');
+    return entry;
+  }
   window.commandCenterHost={
-    reply(id,body){const waiter=pending.get(id);if(!waiter||disposed)return;pending.delete(id);waiter.cleanup();body.ok?waiter.resolve(body.result):waiter.reject(new AppError(body.error.code,body.error.message,body.error.details));},
-    handoff(segments){const entry=current();if(disposed||!entry)throw new Error('Invocation retired');entry.target??=initial(entry);entry.target.focus({preventScroll:entry.restoring});if(document.activeElement!==entry.target)throw new Error('Initial focus could not be established');segments.forEach((segment,index)=>{if(index)tab(entry);text(segment,entry);});},
-    activate(){const entry=current();if(disposed||!entry)throw new Error('Invocation retired');interactive=true;entry.phase='interactive';entry.interactiveAt=performance.now();entry.restoring=false;publishSiblings();render();},
-    pause(){interactive=false;sourceGesture=false;},
-    admitEntry(entryId){
-      const transition=pendingNavigation;if(disposed||!transition||transition.entryId!==entryId)return;
-      pendingNavigation=null;const from=current()!;
-      if(from.viewport)from.position=capturePosition(from.viewport);
-      if(transition.intent==='back'){entries.pop();retireEntry(from);const parent=current()!;parent.phase='prepared';parent.transitionAt=performance.now();parent.preparedAt=null;parent.interactiveAt=null;parent.preparedSent=false;parent.restoring=true;parent.needsRevalidation=true;if(parent.position)parent.position.correcting=true;render();}
-      else {if(transition.intent==='replace'){entries.pop();retireEntry(from);}const entry=transition.next!;entries.push(entry);render();resolveEntry(entry);}
+    cover(){
+      const entry=current();
+      if(!entry||!visible(entry)||entry.phase!=='interactive'||pendingNavigation?.intent!=='function')throw new Error('No pending function navigation to cover');
+      if(entry.viewport)entry.position=capturePosition(entry.viewport);
+      covered=true;interactive=false;pendingNavigation=null;entry.target=null;clearGestures();
+      flushSync(()=>render());
+      // Activity releases the observers; also drop any remaining read waiters. Writes still settle normally.
+      void data.queryClient.cancelQueries();
     },
-    back(){requestEntry('back');},
+    reveal(token){
+      const entry=current();
+      if(disposed||!covered||!entry||typeof token!=='string'||!token||new TextEncoder().encode(token).length>128||token===entry.transitionToken)throw new Error('Invalid retained entry reveal');
+      covered=false;restoreEntry(entry,token);
+    },
+    refuseEntry(message){
+      const entry=current();if(!entry||!visible(entry)||!pendingNavigation)return;
+      discardPending();notice(message,entry);
+    },
+    ownerCommitted(){void invalidateAfterCommit(data,()=>!covered);},
+    reply(id,body){const waiter=pending.get(id);if(!waiter||disposed)return;pending.delete(id);waiter.cleanup();body.ok?waiter.resolve(body.result):waiter.reject(new AppError(body.error.code,body.error.message,body.error.details));},
+    handoff(segments,token){
+      const entry=readyEntry(token);if(pendingNavigation)throw new Error('Navigation is pending');
+      entry.target??=initial(entry);entry.target.focus({preventScroll:entry.restoring});if(document.activeElement!==entry.target)throw new Error('Initial focus could not be established');
+      // Native-captured keystrokes count as user intent even though the DOM events below are synthetic.
+      if(entry.position&&(segments.length>1||segments.some(Boolean)))entry.position.correcting=false;
+      segments.forEach((segment,index)=>{if(index)tab(entry);text(segment,entry);});
+    },
+    activate(token){
+      const entry=readyEntry(token);
+      if(pendingNavigation&&entry.phase!=='interactive')throw new Error('Navigation is pending');
+      // A command-focus resume can arrive before a refusal. Ownership is still gated by pendingNavigation.
+      interactive=true;entry.phase='interactive';entry.interactiveAt=performance.now();entry.restoring=false;publishSiblings();render();
+    },
+    pause(){interactive=false;clearGestures();},
+    admitEntry(entryId){
+      const transition=pendingNavigation;if(disposed||covered||!transition||transition.intent==='function')return;
+      if(('next' in transition?transition.next.id:transition.entryId)!==entryId)return;
+      pendingNavigation=null;interactive=false;clearGestures();const from=current()!;
+      if(from.viewport)from.position=capturePosition(from.viewport);
+      // Back is legal during loading. Commit each admission so React cannot batch a
+      // push and an immediate Back without disconnecting the covered entry's Effects.
+      flushSync(()=>{
+        if(transition.intent==='back'){entries.pop();retireEntry(from);restoreEntry(current()!,transition.token);}
+        else {if(transition.intent==='replace'){entries.pop();retireEntry(from);}const entry=transition.next;entries.push(entry);resolveEntry(entry);}
+      });
+    },
+    back(){return requestEntry('back');},
     step(direction){if(direction===-1||direction===1)step(direction);},
     selectAllDisplay(entryId){
       const entry=current();if(!entry||entry.id!==entryId||!owned(entryId)||!entry.viewport||editing(document.activeElement))return;
       document.getSelection()?.selectAllChildren(entry.viewport);copySelectionFor(entryId);
     },
-    diagnostics(){return {depth:entries.length,activeEntry:current()?.id,entries:entries.map(e=>({id:e.id,screen:e.name,phase:e.phase,visible:e===current(),sequenceCount:e.siblings?.items.length??0,sequenceIndex:e.siblings?e.siblings.index+1:0,ageMs:Math.round(performance.now()-e.createdAt),preparedMs:e.preparedAt===null?null:Math.round(e.preparedAt-e.transitionAt),interactiveMs:e.interactiveAt===null?null:Math.round(e.interactiveAt-e.transitionAt)})),...data.diagnostics(),deliveryWaiters:pending.size};},
-    dispose(){if(disposed)return;disposed=true;interactive=false;sourceGesture=false;selectionGesture=null;if(pendingNavigation?.next)retireEntry(pendingNavigation.next);pendingNavigation=null;for(const entry of entries)retireEntry(entry);entries=[];data.dispose();root.unmount();for(const waiter of pending.values()){waiter.cleanup();waiter.reject(new AppError('retired','Invocation retired'));}pending.clear();},
+    diagnostics(){return {depth:entries.length,activeEntry:current()?.id,entries:entries.map(e=>({id:e.id,screen:e.name,phase:e.phase,visible:visible(e),sequenceCount:e.siblings?.items.length??0,sequenceIndex:e.siblings?e.siblings.index+1:0,ageMs:Math.round(performance.now()-e.createdAt),preparedMs:e.preparedAt===null?null:Math.round(e.preparedAt-e.transitionAt),interactiveMs:e.interactiveAt===null?null:Math.round(e.interactiveAt-e.transitionAt)})),...data.diagnostics(),deliveryWaiters:pending.size};},
+    dispose(){if(disposed)return;disposed=true;interactive=false;clearGestures();discardPending();for(const entry of entries)retireEntry(entry);entries=[];data.dispose();root.unmount();for(const waiter of pending.values()){waiter.cleanup();waiter.reject(new AppError('retired','Invocation retired'));}pending.clear();},
   };
   const editing=(node:Node|null)=>{const element=node instanceof Element?node:node?.parentElement;return !!element?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])');};
   // REQ-NV-012: document shortcuts can leave ordinary editable key behavior alone.
@@ -253,15 +375,23 @@ export function mount<P>(definition:FunctionDefinition<P>,tail:string) {
       if(Array.from(viewport.querySelectorAll('input,textarea,select,[contenteditable]:not([contenteditable="false"])')).some(element=>range.intersectsNode(element)))return;
       const value=selection.toString();if(!value.length)return;
       if(new TextEncoder().encode(value).length>2*1024*1024){notice('Selected text exceeds the 2 MiB clipboard limit.');return;}
-      send({kind:'copySelection',entryId:entry.id,text:value});
+      send({kind:'copySelection',entryId:entry.id,transitionToken:entry.transitionToken,text:value});
   }
   document.addEventListener('pointerup',event=>finishSelection(event,'pointer'),true);
   document.addEventListener('pointercancel',()=>{selectionGesture=null;},true);
   document.addEventListener('keyup',event=>finishSelection(event,'keyboard'),true);
-  const markIntent=(event:Event)=>{const entry=current();if(!interactive||!entry?.position||!event.isTrusted)return;if(event.target instanceof Node&&entry.viewport?.contains(event.target))entry.position.correcting=false;};
+  const markIntent=(event:Event)=>{const entry=current();if(!entry?.position||!owned(entry.id)||!event.isTrusted)return;if(event.target instanceof Node&&entry.viewport?.contains(event.target))entry.position.correcting=false;};
   for(const kind of ['wheel','pointerdown','keydown','touchstart'])document.addEventListener(kind,markIntent,{capture:true,passive:true});
-  document.addEventListener('click',event=>{sourceGesture=interactive&&event.isTrusted;setTimeout(()=>{sourceGesture=false;},0);},true);
-  for(const kind of ['click','submit','keydown'] as const)document.addEventListener(kind,event=>{if(!interactive){event.preventDefault();event.stopImmediatePropagation();if(!pendingNavigation)send({kind:'refused',entryId:current()?.id,message:'Still loading: type text and Tab; submit again once ready.'});}},true);
-  document.addEventListener('securitypolicyviolation',event=>{if(!disposed)send({kind:'refused',entryId:current()?.id,message:`Function resource policy blocked ${event.violatedDirective}. Use registered worker data operations.`});});
+  document.addEventListener('click',event=>{
+    const entry=current();
+    const gesture=sourceGesture=entry&&owned(entry.id)&&event.isTrusted?{}:null;
+    if(gesture)setTimeout(()=>{if(sourceGesture===gesture)sourceGesture=null;},0);
+  },true);
+  for(const kind of ['click','submit','keydown'] as const)document.addEventListener(kind,event=>{
+    const entry=current();if(entry&&owned(entry.id))return;
+    event.preventDefault();event.stopImmediatePropagation();
+    if(entry&&visible(entry)&&!pendingNavigation)send({kind:'refused',entryId:entry.id,transitionToken:entry.transitionToken,message:'Still loading: type text and Tab; submit again once ready.'});
+  },true);
+  document.addEventListener('securitypolicyviolation',event=>{const entry=current();if(entry&&visible(entry))send({kind:'refused',entryId:entry.id,transitionToken:entry.transitionToken,message:`Function resource policy blocked ${event.violatedDirective}. Use registered worker data operations.`});});
   const entry=makeEntry('root',{});entries.push(entry);render();resolveEntry(entry);
 }

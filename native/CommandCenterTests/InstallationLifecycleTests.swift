@@ -1,4 +1,5 @@
 import XCTest
+import WebKit
 @testable import CommandCenter
 
 private final class InstallationBackend:Backend {
@@ -36,6 +37,8 @@ private final class InstallationBackend:Backend {
         var shell:Shell?=Shell(backend:backend)
         defer{shell?.cancel();shell?.collector.flush();shell?.window.orderOut(nil);shell=nil;try? SDKRuntimeCache.queue.sync{try FileManager.default.removeItem(at:directory)}}
         let launch=Invocation("NOTES","",commands:try catalog().commands);launch.phase = .interactive;launch.ownsInput=false;launch.apiEpoch=1;shell!.active=launch
+        // Exercise the live-document route without loading a fixture page or a worker.
+        shell!.web=FunctionWebView(frame:.zero,configuration:WKWebViewConfiguration())
         shell!.catalog=try catalog("new",readMutating:true)
         shell!.message(["kind":"rpc","entryId":"root","id":1,"function":"NOTES","operation":"read","input":[:]],generation:launch.id)
         XCTAssertEqual(backend.sent.count,1);XCTAssertEqual(backend.sent.first?.payload["revision"] as? String,"old");XCTAssertEqual(backend.sent.first?.mutation,false)

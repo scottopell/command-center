@@ -13,6 +13,7 @@ final class CommandInputFrame: NSView {
 // The window is the final authority on whether function content may own native focus.
 final class CommandCenterWindow: NSWindow {
     weak var functionArea: NSView?
+    weak var activeFunctionView: NSView?
     var functionCanOwnFocus = false
     var selectionCompleted:(()->Void)?
     // REQ-SH-016: AppKit menu/Command-A selection may never emit DOM keydown.
@@ -21,7 +22,9 @@ final class CommandCenterWindow: NSWindow {
         selectionCompleted?()
     }
     override func makeFirstResponder(_ responder:NSResponder?) -> Bool {
-        if let view=responder as? NSView,let area=functionArea,view.isDescendant(of:area),!functionCanOwnFocus{return false}
+        if let view=responder as? NSView,let area=functionArea,view.isDescendant(of:area) {
+            guard functionCanOwnFocus,let active=activeFunctionView,!active.isHidden,view.isDescendant(of:active) else{return false}
+        }
         return super.makeFirstResponder(responder)
     }
 }
@@ -30,7 +33,10 @@ final class CommandCenterWindow: NSWindow {
 final class Assets: NSObject, WKURLSchemeHandler {
     let directory: URL
     let runtime:SDKRuntime
-    init(directory: URL,runtime:SDKRuntime = .bundled) { self.directory = directory;self.runtime=runtime }
+    #if !RETAINED_NAVIGATION_PROBE
+    convenience init(directory:URL){self.init(directory:directory,runtime:.bundled)}
+    #endif
+    init(directory:URL,runtime:SDKRuntime){self.directory=directory;self.runtime=runtime}
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
         guard let url = task.request.url else { return }
         guard url.host=="app" else{task.didFailWithError(NSError(domain:"Assets",code:403));return}
@@ -55,6 +61,7 @@ final class Assets: NSObject, WKURLSchemeHandler {
 }
 final class FunctionWebView: WKWebView {
     var keyboardAllowed = false
+    var initialDocumentURL:URL?
     override var acceptsFirstResponder: Bool { keyboardAllowed }
 }
 final class Bridge: NSObject, WKScriptMessageHandler {
@@ -107,50 +114,12 @@ class Backend {
         } catch { failure("unavailable", "Local service is unavailable. Install/start it using npm run service:install.") }
     }
 }
-// REQ-FF-011: the shell consumes the same build catalog as the function registries.
-struct FunctionCatalog: Decodable {
-    struct Command: Decodable {
-        let mnemonic:String;let title:String
-        let id:String?;let packId:String?;let revision:String?
-        let apiEpoch:Int?;let checkedWith:String?;let unavailableReason:String?
-        let uiDirectory:String?;let webDirectory:String?;let operations:[String:Bool]?
-        func directory()->URL {
-            if let directory=webDirectory{return URL(fileURLWithPath:directory)}
-            return Bundle.main.resourceURL!.appendingPathComponent(uiDirectory ?? "functions/\(mnemonic.lowercased())/web")
-        }
-    }
-    let commands:[Command]
-    let localSourceOrigins:[String]
-    let apiEpoch:Int?
-    let runtime:SDKRuntime.Descriptor?
-    init(commands:[Command],localSourceOrigins:[String],apiEpoch:Int?=nil,runtime:SDKRuntime.Descriptor?=nil){self.commands=commands;self.localSourceOrigins=localSourceOrigins;self.apiEpoch=apiEpoch;self.runtime=runtime}
-    static let current:FunctionCatalog = {
-        guard let url=Bundle.main.url(forResource:"catalog",withExtension:"json"),
-              let data=try? Data(contentsOf:url),let catalog=try? JSONDecoder().decode(FunctionCatalog.self,from:data) else {
-            fatalError("Missing or invalid build catalog. Rebuild CommandCenter.")
-        }
-        return catalog
-    }()
-    // REQ-PK-001/007: external catalog entries only refer to host-owned builds.
-    static func installed(in directory:URL)->FunctionCatalog {
-        let file=directory.appendingPathComponent("packs/catalog.json")
-        guard let data=try? Data(contentsOf:file),let installed=try? JSONDecoder().decode(FunctionCatalog.self,from:data) else{return current}
-        let buildRoot=directory.appendingPathComponent("packs/builds").resolvingSymlinksInPath().path+"/"
-        let serviceRoot=directory.appendingPathComponent("service").resolvingSymlinksInPath().path+"/",bundleRoot=Bundle.main.resourceURL!.resolvingSymlinksInPath().path+"/"
-        let accepted=installed.commands.filter{command in
-            guard let path=command.webDirectory else{return false}
-            let resolved=URL(fileURLWithPath:path).resolvingSymlinksInPath().path
-            return command.packId=="cc.system" ? (resolved.hasPrefix(serviceRoot)||resolved.hasPrefix(bundleRoot)) : resolved.hasPrefix(buildRoot)
-        }
-        let system=accepted.filter{$0.packId=="cc.system"}
-        let commands=(system.isEmpty ? current.commands : system)+accepted.filter{$0.packId != "cc.system"}
-        guard Set(commands.map{$0.mnemonic}).count==commands.count else{return current}
-        return FunctionCatalog(commands:commands,localSourceOrigins:Array(Set(current.localSourceOrigins+installed.localSourceOrigins)),apiEpoch:installed.apiEpoch ?? current.apiEpoch,runtime:installed.runtime)
-    }
-}
 // REQ-SH-015: external URLs never become documents with access to the function bridge.
 enum ExternalLinks {
-    static func allowed(_ raw:String,localOrigins:[String]=FunctionCatalog.current.localSourceOrigins) -> URL? {
+    #if !RETAINED_NAVIGATION_PROBE
+    static func allowed(_ raw:String) -> URL? {allowed(raw,localOrigins:FunctionCatalog.current.localSourceOrigins)}
+    #endif
+    static func allowed(_ raw:String,localOrigins:[String]) -> URL? {
         guard raw.utf8.count <= 4096, let url=URL(string:raw), let parts=URLComponents(url:url,resolvingAgainstBaseURL:false),
               parts.user == nil, parts.password == nil, let host=parts.host, !host.isEmpty else { return nil }
         if parts.scheme == "https" { return url }
@@ -166,11 +135,17 @@ enum ExternalLinks {
 final class Capture: NSTextView {
     weak var shell: Shell?
     private var settingMarkedText = false
+    private var discardingComposition = false
+    func discardPendingComposition() {
+        discardingComposition=true;defer{discardingComposition=false}
+        inputContext?.discardMarkedText();unmarkText();string=""
+    }
     override func setMarkedText(_ text:Any, selectedRange:NSRange, replacementRange:NSRange) {
         settingMarkedText=true;defer{settingMarkedText=false}
         super.setMarkedText(text,selectedRange:selectedRange,replacementRange:replacementRange)
     }
     override func insertText(_ insertString: Any, replacementRange: NSRange) {
+        guard !discardingComposition else{return}
         // NSTextView internally inserts preedit while implementing setMarkedText.
         // Only the eventual external commit belongs in the function buffer.
         if settingMarkedText {super.insertText(insertString,replacementRange:replacementRange);return}

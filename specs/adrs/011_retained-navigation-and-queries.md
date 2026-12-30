@@ -18,6 +18,8 @@ Functions use local list/detail transitions without consistent Back. The operato
 
 ## Decision
 
+[ADR-023](023_cross-function-journeys.md) extends these local rules across function documents without changing the existing commands or local sequence API.
+
 Retain up to four entries per invocation with React Activity. Back belongs to the framework; root Back is disabled; direct detail launches have no fabricated history. Functions choose push versus replace and declare typed destinations. Native Back sits in the function area with Command-[. Command-focus Back preserves the command and defers function focus; a pointer Back explicitly resumes the function.
 
 Use TanStack Query in a disposable per-invocation provider. Defaults: gcTime Infinity, staleTime zero, retries disabled, no polling, no automatic window/reconnect triggers. Query identity uses registered worker/operation/validated input. Confirmed mutation invalidates the whole invocation cache. No app-specific cache patches, normalized entity model or per-author invalidation callbacks. Late cancelled read deliveries are ignored at the client; owner operations need no new cancel protocol.

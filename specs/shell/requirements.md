@@ -24,7 +24,7 @@ THE SYSTEM SHALL leave an empty command input free of suggested-command placehol
 WHEN the operator executes a command, THE SYSTEM SHALL select the registered function using a case-insensitive mnemonic and pass the remaining tail text to that function without changing its case, punctuation, or internal spacing.
 IF the mnemonic is unknown, THE SYSTEM SHALL show prominent feedback in the command input, clear the submitted command text, and retain input focus so that the operator can immediately type a correction without launching a function.
 THE SYSTEM SHALL retain that feedback until the operator edits the input or dismisses the error.
-WHEN a valid command is executed, THE SYSTEM SHALL retain its normalized submitted text, including tail arguments, in the command input through loading and in-function navigation until the operator edits it, submits another command or cancels. Input retention SHALL NOT redirect function type-ahead into the command bar.
+WHEN a valid command is executed, THE SYSTEM SHALL retain its normalized submitted text, including tail arguments, in the command input through loading and local screen navigation until the operator edits it, submits another command or cancels. On an accepted cross-function push or Back across documents, THE SYSTEM SHALL display the new active document's launch command only when the command field is not focused and still shows the departing document's unchanged launch command. Otherwise, cross-function navigation SHALL leave the command text alone. Input retention SHALL NOT redirect function type-ahead into the command bar.
 WHEN the command is empty, THE SYSTEM SHALL remain at the command bar.
 
 **Rationale:** Function-specific shortcuts must retain their meaning, including literal search text.

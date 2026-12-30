@@ -4,6 +4,8 @@
 
 As the operator, I need one predictable Back action that returns to the previous screen with my UI context intact while application data may refresh.
 
+A journey is the root invocation and the screens opened from it. It can contain multiple retained function documents, each with its own local stack. Cross-function navigation pushes one target at a time; collections and sibling replacement remain local to one document (REQ-NV-010 through REQ-NV-012).
+
 ## Requirements
 
 ### REQ-NV-001: Declare typed destinations
@@ -16,7 +18,7 @@ THE SYSTEM SHALL let a function declare a root view and named child screens with
 
 ### REQ-NV-002: Bound navigation history
 
-THE SYSTEM SHALL provide invocation-local push and replace requests, with the function choosing the navigation intent. Push SHALL retain the parent and add a unique entry; replace SHALL retire the current entry and install its replacement. THE SYSTEM SHALL permit at most four entries including the root. A push exceeding the limit SHALL preserve the current stack and expose a development contract diagnostic or a visible production explanation with a diagnostic record.
+THE SYSTEM SHALL provide invocation-local push and replace requests, with the function choosing the navigation intent. Push SHALL retain the parent and add a unique entry; replace SHALL retire the current entry and install its replacement. THE SYSTEM SHALL permit at most four entries including the root, counting all local entries in every document in the journey. A push exceeding the limit SHALL preserve the current stack and expose a development contract diagnostic or a visible production explanation with a diagnostic record.
 
 **Rationale:** Back has a bounded, observable history without silently evicting useful state.
 
@@ -24,7 +26,7 @@ THE SYSTEM SHALL provide invocation-local push and replace requests, with the fu
 
 ### REQ-NV-003: Provide one Back behavior
 
-THE SYSTEM SHALL provide a consistent Back control and Command-[ shortcut, pop exactly one non-root entry, retire that child and reveal the parent. At the root, Back SHALL be disabled and SHALL NOT cancel the function. Back SHALL remain available while a child loads or fails. Function authors SHALL NOT implement or override the Back sequence.
+THE SYSTEM SHALL provide a consistent Back control and Command-[ shortcut, pop exactly one non-root entry, retire that child and reveal the parent. At the root, Back SHALL be disabled and SHALL NOT cancel the function. Back SHALL remain available while a child loads or fails. It SHALL pop local entries before crossing the document boundary. If a WebKit process is gone and its local entries cannot be revealed, Back SHALL fall through to the preceding document if there is one, without fabricating lost state. Function authors SHALL NOT implement or override the Back sequence.
 
 **Rationale:** The same action has the same meaning in every function.
 
@@ -48,7 +50,7 @@ THE SYSTEM SHALL own one primary scroll viewport per entry. Functions MAY mark s
 
 ### REQ-NV-006: Keep entry authority local
 
-THE SYSTEM SHALL give each entry unique UI authority and refuse late focus, navigation, source-opening and new mutation effects from covered, loading, initialization-failed or retired entries. Only the active interactive entry SHALL admit application navigation, source opening and new mutations; framework Back, Escape and permitted resolver/query reads SHALL remain available through loading/failure. Shared query work and already-admitted mutations MAY complete independently of the originating entry; their results SHALL NOT restore that entry or claim its input. Application queries SHALL NOT gate mounting or readiness of the initial interaction surface. A background query refresh failure with retained content SHALL NOT change entry readiness.
+THE SYSTEM SHALL give each entry unique UI authority and refuse late focus, navigation, source-opening and new mutation effects from covered, loading, initialization-failed or retired entries. Revealing a retained document SHALL NOT restore authority to callbacks from before that document was covered. Only the active interactive entry SHALL admit application navigation, source opening and new mutations; framework Back, Escape and permitted resolver/query reads SHALL remain available through loading/failure. Shared query work and already-admitted mutations MAY complete independently of the originating entry; their results SHALL NOT restore that entry or claim its input. Application queries SHALL NOT gate mounting or readiness of the initial interaction surface. A background query refresh failure with retained content SHALL NOT change entry readiness.
 
 **Rationale:** An old screen cannot take over the active screen after an asynchronous result.
 
@@ -56,7 +58,7 @@ THE SYSTEM SHALL give each entry unique UI authority and refuse late focus, navi
 
 ### REQ-NV-007: Preserve native focus and handoff
 
-The framework SHALL serialize native entry admission before mounting the child or covering the parent, establish entry identity, and gate parent events during the handover. It SHALL distinguish prepared from interactive: prepared requires synchronous screen preparation, a committed View and exactly one usable initial interaction destination in that entry; interactive additionally requires native input handoff completion. Internal pushes SHALL use the native limited text/Tab capture and submission-refusal rules after native admission while loading. Back SHALL discard the departing entry's pending input. WHEN command focus owns input, Back SHALL preserve command text/focus and defer restored function focus until the operator resumes the function. A pointer Back action SHALL explicitly resume function input. Background revalidation SHALL NOT reset readiness or reapply initial focus.
+The framework SHALL serialize native entry admission before mounting the child or covering the parent, establish entry identity, and gate parent events during the handover. It SHALL distinguish prepared from interactive: prepared requires synchronous screen preparation, a committed View and exactly one usable initial interaction destination in that entry; interactive additionally requires native input handoff completion. Internal pushes SHALL use the native limited text/Tab capture and submission-refusal rules after native admission while loading. Back SHALL discard the departing entry's pending input. WHEN command focus owns input, keyboard Back SHALL preserve command text and focus, revealing the retained screen without giving it input until the operator resumes it. A pointer Back action SHALL explicitly resume function input; it SHALL preserve command text when initiated from command focus. Revealing a retained entry SHALL use the native handoff to restore its saved focus, not start a fresh screen. Escape SHALL keep its normal focus-dependent behavior (REQ-SH-004, REQ-SH-014) at every depth. Background revalidation SHALL NOT reset readiness or reapply initial focus.
 
 **Rationale:** Back must compose with the established native keyboard and Escape behavior.
 
@@ -72,7 +74,7 @@ THE SYSTEM SHALL expose bounded diagnostic metadata for entry identity, screen n
 
 ### REQ-NV-009: Exercise navigation under failure and repetition
 
-THE SYSTEM SHALL provide isolated conformance coverage for child loading/failure, ceiling refusal, retained local state, anchor fallback, command-focus Back, late replies, effect cleanup and repeated push/pop/cancel cycles. Verification SHALL use actual WebKit for focus/scroll behavior and SHALL distinguish object ownership checks from heap/process measurements.
+THE SYSTEM SHALL provide isolated conformance coverage for child loading/failure, mixed-document ceiling refusal, retained local state, anchor fallback, command-focus Back, late replies, effect cleanup and repeated push/pop/cancel cycles. Verification of native keyboard handoff, pointer Back, restored focus and scroll SHALL use AppKit and actual WebKit; a browser with a simulated host SHALL NOT count as that evidence. Verification SHALL distinguish object ownership checks from heap/process measurements.
 
 **Rationale:** Lifecycle errors should be reproducible without private application records.
 
@@ -99,3 +101,23 @@ WHEN the operator moves to an adjacent sequence item, THE SYSTEM SHALL replace t
 THE SYSTEM SHALL provide framework Previous/Next controls and a position within the loaded sequence. Command-Option-Up and Command-Option-Down SHALL request the previous and next item while function input is interactive and focus is outside editable controls. These shortcuts SHALL preserve ordinary command-field and editable-control behavior. Controls SHALL be unavailable during loading, failure or command focus. Repeated key events and additional movement while a transition is pending SHALL NOT queue more transitions. Covered or retired entries SHALL NOT change the active sequence. Ordinary push or replace outside sequence movement SHALL NOT inherit a sequence implicitly.
 
 **Rationale:** Keyboard browsing is predictable without stealing editing keys or introducing an input queue.
+
+---
+
+### REQ-NV-013: Navigate between registered functions
+
+THE SYSTEM SHALL let the active interactive screen push one target using `useFunctionNavigation().pushFunction(name, { tail })`. The target SHALL be an installed public mnemonic (one uppercase letter followed by up to 31 uppercase letters or digits) and an optional exact command tail of at most 4,096 UTF-16 code units. The host SHALL resolve an available compatible provider without caller-supplied pack identity, route registry or generated type union. This additive API SHALL use epoch 1; existing pack contracts and identities SHALL remain valid. Cross-function collections, sibling replacement and sequence inheritance into the new document SHALL NOT be supported.
+
+THE SYSTEM SHALL refuse a malformed or unavailable target or a push at the four-entry ceiling without changing the retained screens or command. Native admission SHALL precede covering the source and mounting the target. Once admitted, the target SHALL open its normal command entry point as a new document, with its own local root and query cache. The source SHALL retain its local entries and query cache, suspend covered Effects and lose UI authority. A destination initialization failure SHALL leave a Back-capable error entry. When Back leaves the child document, THE SYSTEM SHALL retire it, reveal the source's actual retained screen and revalidate visible stale queries without resetting drafts, readiness or input ownership.
+
+**Rationale:** Functions can open each other without copying screens or exposing pack details.
+
+---
+
+### REQ-NV-014: Retire complete function journeys
+
+WHEN a valid fresh command or cancellation is accepted, THE SYSTEM SHALL retire every document in the journey and discard its pending input. An invalid command SHALL preserve the journey while showing normal command feedback.
+
+WHEN a committed installation change updates, removes, reassigns or makes incompatible any retained provider, THE SYSTEM SHALL retire the whole journey. It SHALL restart the original root provider at its bare mnemonic if that same provider is still available and compatible; otherwise it SHALL return to the command field. The host SHALL explain that navigation history was cleared. It SHALL preserve command editing across that retained-journey reset: keep command focus if it owns input, and do not overwrite an edited command draft. Failed activation and unrelated installation changes SHALL preserve the journey. Already admitted owner operations SHALL remain independent of UI retirement; important durable drafts remain the owning application's responsibility.
+
+**Rationale:** A journey cannot mix old and new code from a changed installation, and clearing it must not silently discard command work.

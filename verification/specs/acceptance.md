@@ -120,6 +120,21 @@ The input operation records are abstract specification history, not a requiremen
 | Finite replies | Oversized reads fail explicitly; a write whose committed response exceeds the limit reports unknown outcome and is not replayed. | REQ-QL-009 |
 | Repeated retention | Repeat push-to-ceiling/pop/cancel with fixture data. Inspect entry/query counts, Activity Effect cleanup and detached native ownership; report these separately from heap/RSS measurements. | REQ-NV-008, REQ-NV-009 |
 
+## Retained cross-function journeys
+
+These checks use fixture functions, not private packs or owner records. The [SDK browser fixture](../../scripts/test-retained-navigation-browser.mjs) simulates native admission, cover, Back and reply delivery. It checks React/DOM retention, Effect cleanup, callback staleness, owner refresh and focus within the browser. It does not verify the native shell's admission decisions, app event routing, first responder, window visibility or WebKit scroll. Those observations need AppKit and actual WebKit in a desktop session.
+
+| Scenario | Required observation | Requirements |
+| --- | --- | --- |
+| Resolve one target | From a local detail, push a public mnemonic with an exact tail. The destination uses its ordinary command entry point in a fresh document. An invalid/oversize target, forbidden pack/collection option, unavailable provider or incompatible pack is refused without covering the source. No cross-function sibling controls are added. | REQ-NV-013 |
+| One mixed depth budget | Start with two local entries in the source; push a target document and one local entry there. Both kinds of fifth push are refused with a visible explanation. Back first pops the target's local entry, then retires its document and reveals the source's local detail. Root Back does not cancel. | REQ-NV-002, REQ-NV-003, REQ-NV-013 |
+| Retain identity and owner data | Keep a draft and focused, scrolled item in the source. While covered, its Effects and new actions stop; already admitted writes may finish. On Back, verify the same DOM/state, cached data followed by revalidation, and no stale callback taking authority or data completion claiming focus. | REQ-NV-004, REQ-NV-005, REQ-NV-006, REQ-NV-013 |
+| Native keyboard Back | With a child loading or failed, use Escape to focus the command field, edit the draft, then press Command-[. Exactly one entry pops; the draft and command focus stay put. Late child readiness and pending text cannot affect the source. Resume function input and verify restored focus and ordinary typing. | REQ-NV-003, REQ-NV-005, REQ-NV-007, REQ-SH-004, REQ-SH-007 |
+| Native pointer Back | With command focus, click the visible Back control using an actual window pointer event. The existing command text stays unchanged and the restored function receives focus through native handoff, not just a browser focus call. Verify the return viewport offset and focused element. | REQ-NV-005, REQ-NV-007, REQ-NV-009, REQ-SH-002 |
+| Native command display and capture | When command input is unfocused and still shows the departing launch, push/Back swaps in the destination/source launch text. An edited draft does not change. Buffer Title/Tab/Body while the target loads and verify only the admitted child receives it; Back discards its undelivered input. | REQ-NV-007, REQ-NV-013, REQ-SH-002, REQ-SH-007 |
+| Retire a mixed journey | From multiple retained documents, try an invalid command (retain them), then a valid fresh command or cancel (retire them all). Repeat and check no retained views, pending child input or late UI changes remain; this is not a heap or RSS test. | REQ-NV-004, REQ-NV-009, REQ-NV-014 |
+| Installation reconciliation | Change the visible or a covered provider. Restart only the still-available original provider at its bare mnemonic, or return to command if it is gone or reassigned. Explain the reset, keep command focus and any edited draft, and preserve the journey on unrelated or failed activation. | REQ-NV-014, REQ-PK-008 |
+
 ## Selection copy and sibling browsing
 
 | Scenario | Required observation | Requirements |
@@ -139,7 +154,7 @@ The input operation records are abstract specification history, not a requiremen
 | Scenario | Required observation | Requirements |
 | --- | --- | --- |
 | Idle field | No example placeholder appears; inline Show functions button opens all functions and toggles closed. | REQ-SH-001, REQ-SH-003 |
-| Valid launch | Command and tail remain visible during loading and handoff; native buffered Title/Tab/Body reaches the function, not the retained field. Internal navigation does not rewrite the launch text. | REQ-SH-002, REQ-SH-007, REQ-SH-008 |
+| Valid launch | Command and tail remain visible during loading and handoff; native buffered Title/Tab/Body reaches the function, not the retained field. Local screen navigation does not rewrite the launch text. | REQ-SH-002, REQ-SH-007, REQ-SH-008 |
 | Replace command | Escape selects the unchanged launch command for typing a replacement. An edited draft keeps its text; focus alone does not open autocomplete. | REQ-SH-004 |
 | Explicit discovery with tail | Click inline discovery while SLOW 0 NAV is displayed. All functions appear without changing the text. Selecting HOST launches HOST without inheriting the old tail. | REQ-SH-002, REQ-SH-003 |
 | Invalid correction | Unknown command clears and retains visible inline error feedback. Discovery does not erase it; editing clears the feedback and restores ordinary matching. Cancel leaves an empty field without examples. | REQ-SH-001, REQ-SH-002, REQ-SH-003 |

@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 
 // REQ-ST-003: persistence is independent of workers and never awaited by a transition.
 final class DiagnosticsCollector {
@@ -55,7 +55,7 @@ final class TransitionMeasurement {
     var onStraggler:(()->Void)?
     init(mnemonic:String,command:String,kind:String,token:String,packId:String,functionId:String,revision:String,collector:DiagnosticsCollector,foreground:@escaping()->Bool,started:Double?=nil,clock:@escaping()->Double={ProcessInfo.processInfo.systemUptime},scheduleDeadline:Bool=true){
         self.clock=clock;self.started=started ?? clock();self.token=token;self.collector=collector;self.foreground=foreground;self.sloEligible=foreground()
-        snapshot=["mnemonic":mnemonic,"packId":packId,"functionId":functionId,"revision":revision,"command":String(command.prefix(4096)),"kind":kind,"startedAt":ISO8601DateFormatter().string(from:Date()),"elapsedMs":0.0,"straggler":false,"sloEligible":sloEligible,"outcome":"pending","phases":[String:Double](),"operations":[[String:Any]](),"context":["os":ProcessInfo.processInfo.operatingSystemVersionString,"processors":ProcessInfo.processInfo.processorCount,"physicalMemoryBytes":ProcessInfo.processInfo.physicalMemory,"appActive":NSApp.isActive] as [String:Any]]
+        snapshot=["mnemonic":mnemonic,"packId":packId,"functionId":functionId,"revision":revision,"command":String(command.prefix(4096)),"kind":kind,"startedAt":ISO8601DateFormatter().string(from:Date()),"elapsedMs":0.0,"straggler":false,"sloEligible":sloEligible,"outcome":"pending","phases":[String:Double](),"operations":[[String:Any]](),"context":["os":ProcessInfo.processInfo.operatingSystemVersionString,"processors":ProcessInfo.processInfo.processorCount,"physicalMemoryBytes":ProcessInfo.processInfo.physicalMemory] as [String:Any]]
         snapshot["id"]=id;collector.record(snapshot)
         if scheduleDeadline && sloEligible {timer=Timer.scheduledTimer(withTimeInterval:0.501,repeats:false){[weak self] _ in self?.checkBudget()}}
     }

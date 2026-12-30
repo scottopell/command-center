@@ -6,8 +6,9 @@ export interface ReturnPosition {
 function items(viewport:HTMLElement) { return Array.from(viewport.querySelectorAll<HTMLElement>('[data-nav-item]')); }
 function focusable(el:HTMLElement|null):HTMLElement|null {
   if(!el||!el.isConnected||el.closest('[inert]'))return null;
-  if(el.tabIndex>=0&&!el.matches(':disabled'))return el;
-  return el.querySelector<HTMLElement>('button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),[tabindex="0"],a[href]');
+  const usable=(target:HTMLElement)=>target.tabIndex>=0&&!target.matches(':disabled')&&!target.closest('[inert]')&&target.getClientRects().length>0&&getComputedStyle(target).visibility==='visible';
+  if(usable(el))return el;
+  return Array.from(el.querySelectorAll<HTMLElement>('button,input,textarea,select,[tabindex],a[href]')).find(usable)??null;
 }
 export function capturePosition(viewport:HTMLElement):ReturnPosition {
   const rows=items(viewport),focus=document.activeElement instanceof HTMLElement&&viewport.contains(document.activeElement)?document.activeElement:null;
