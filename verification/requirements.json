@@ -1334,6 +1334,46 @@
       ]
     },
     {
+      "id": "REQ-NV-013",
+      "title": "Navigate between registered functions",
+      "feature": "navigation",
+      "code": [
+        "packages/sdk/src/function-navigation.ts",
+        "packages/sdk/src/framework.tsx",
+        "packages/sdk/src/query-session.tsx",
+        "native/CommandCenter/Shell.swift",
+        "native/CommandCenter/RetainedNavigation.swift",
+        "native/CommandCenter/Invocation.swift",
+        "native/CommandCenter/Runtime.swift",
+        "native/CommandCenter/SDKRuntime.swift",
+        "packages/packs/src/runtime-build.ts"
+      ],
+      "tests": [
+        "tests/function-navigation.test.ts",
+        "tests/types.tsx",
+        "scripts/test-retained-navigation-browser.mjs",
+        "scripts/test-retained-navigation.swift",
+        "native/CommandCenterTests/NavigationTests.swift",
+        "verification/specs/acceptance.md"
+      ]
+    },
+    {
+      "id": "REQ-NV-014",
+      "title": "Retire complete function journeys",
+      "feature": "navigation",
+      "code": [
+        "native/CommandCenter/Shell.swift",
+        "native/CommandCenter/RetainedNavigation.swift",
+        "native/CommandCenter/InstallationHost.swift",
+        "native/CommandCenter/InstallationLifecycle.swift"
+      ],
+      "tests": [
+        "scripts/test-retained-navigation.swift",
+        "native/CommandCenterTests/NavigationTests.swift",
+        "verification/specs/acceptance.md"
+      ]
+    },
+    {
       "id": "REQ-SH-016",
       "title": "Copy intentionally selected display text",
       "feature": "shell",

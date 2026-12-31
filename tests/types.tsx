@@ -1,9 +1,9 @@
 import {drqsContract,hostContract} from '../packages/contracts/src/builtins.ts';
-import { defineFunction,defineScreen,defineScreens,useNavigation,useOpenBrowser,Link } from '../packages/sdk/src/framework.tsx';
+import { defineFunction,defineScreen,defineScreens,useNavigation } from '../packages/sdk/src/framework.tsx';
 import {useWorkerQuery,useWorkerMutation,FilterBar,QueryContent,QueryStatus,choice,dateRange,text,toggle,type FilterChange} from '../packages/sdk/src/queries.tsx';
 import {z} from 'zod';
 import type { Client } from '../packages/sdk/src/framework.tsx';
-import {defineContract, operation, defineQuery, useDataQuery} from '../packages/sdk/src/index.ts';
+import {defineContract, operation, defineQuery, useDataQuery, useFunctionNavigation, useOpenBrowser, Link} from '../packages/sdk/src/index.ts';
 // REQ-FF-001, REQ-BW-003: these errors must remain errors, not any-based inference.
 defineFunction({mnemonic:'GOOD',title:'Good',prepare:()=>({count:1}),View:({count}:{count:number})=><div>{count}</div>});
 defineFunction({mnemonic:'BAD',title:'Bad',prepare:()=>({count:1}),
@@ -43,7 +43,8 @@ void NavigationTypeChecks;
 
 function LinkTypeChecks(){
   const openBrowser=useOpenBrowser();
-  void openBrowser('https://example.com');
+  const opened:Promise<void>=openBrowser('https://example.com');
+  void opened;
   return <>
     <Link href="https://example.com">Example</Link>
     <Link href="https://example.com" external onError={err=>{void err.message;}}>Chrome</Link>
@@ -54,6 +55,26 @@ function LinkTypeChecks(){
   </>;
 }
 void LinkTypeChecks;
+
+// A root-only function can push a single target without declaring a screen registry.
+defineFunction({mnemonic:'SOURCE',title:'Source',prepare:()=>({}),View:function Source(){
+  const navigation=useFunctionNavigation();
+  const push=()=>{
+    navigation.pushFunction('EXAMPLE');
+    navigation.pushFunction('EXAMPLE',{tail:'ID Case/Sensitive'});
+    // @ts-expect-error pack ownership is not a caller input
+    navigation.pushFunction({packId:'example',functionId:'target'});
+    // @ts-expect-error adding an option cannot choose a provider
+    navigation.pushFunction('EXAMPLE',{tail:'ok',packId:'example'});
+    // @ts-expect-error pushFunction accepts one target, never a target list
+    navigation.pushFunction(['EXAMPLE','OTHER']);
+    // @ts-expect-error a command tail is text
+    navigation.pushFunction('EXAMPLE',{tail:42});
+    // @ts-expect-error cross-function navigation has no collection variant
+    navigation.pushFunctionSequence('EXAMPLE',{items:[],selectedKey:'first'});
+  };
+  return <button data-initial-focus onClick={push}>Open example</button>;
+}});
 
 // REQ-PK-003, REQ-FF-002: asynchronous command preparation is rejected.
 defineFunction({mnemonic:'ASYNC',title:'Invalid',

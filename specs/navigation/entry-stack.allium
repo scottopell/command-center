@@ -1,7 +1,11 @@
 -- allium: 3
 use "../shell/invocation.allium" as lifecycle
 -- Requirements: REQ-NV-001, REQ-NV-002, REQ-NV-003, REQ-NV-004, REQ-NV-005,
--- REQ-NV-006, REQ-NV-007, REQ-NV-008, REQ-NV-009, REQ-NV-010, REQ-NV-011, REQ-NV-012.
+-- REQ-NV-006, REQ-NV-007, REQ-NV-008, REQ-NV-009, REQ-NV-010, REQ-NV-011, REQ-NV-012,
+-- REQ-NV-013, REQ-NV-014.
+-- One Stack models the whole journey; invocation is its logical shell lifetime.
+-- Documents are grouped by the position of their first entry, not by mnemonic.
+-- A document's WebKit object, cache and process are outside this abstract stack.
 -- Entries model retained identity, not React/DOM internals. Retired records are
 -- specification history, not a requirement to retain runtime references.
 
@@ -63,8 +67,36 @@ contract SiblingBrowsing {
         -- sibling context. Direct detail roots have no fabricated sibling context.
 }
 
+contract FunctionJourneys {
+    resolve_target: (public_mnemonic: String, command_tail: String) -> Boolean
+    @invariant SingleTargetBeforeCover
+        -- REQ-NV-013: resolve a compatible installed provider and check the total
+        -- depth before covering the source. Only one target, at its ordinary
+        -- command entry point; no package selector, collection or sibling replace.
+        -- Exact tail, at most 4,096 UTF-16 code units. Additive epoch-1 API.
+    @invariant RetainedDocumentBoundary
+        -- Admission revokes source authority before mounting a fresh document.
+        -- Each document retains its own cache and local entries. Recoverable
+        -- initialization failure admits Back. Unwind local entries first;
+        -- on document Back dispose the child, reveal the same parent and let
+        -- stale visible queries revalidate without resetting UI or claiming focus.
+        -- If a process has terminated, its inaccessible entries cannot be restored.
+        -- A fresh presentation cannot authorize an old presentation's callbacks.
+    @invariant PreserveCommandEditing
+        -- REQ-SH-002: on crossing a document boundary, only replace the unchanged
+        -- launch text when the command field is not focused. Pointer Back resumes
+        -- function input even if the command field owned focus when it began.
+    @invariant CompleteJourneyRetirement
+        -- REQ-NV-014: fresh valid commands and cancellation retire all entries.
+        -- An invalid command or an unrelated or failed installation change does
+        -- not retire them. A committed change affecting any retained provider
+        -- retires all, shows why and restarts only the available original provider
+        -- at its bare mnemonic. Otherwise return to command. Preserve command
+        -- editing on this reset; admitted owner operations are not cancelled.
+}
+
 enum Visibility { visible | covered | retired }
-enum EntryPhase { root_initializing | resolving | mounting | draining | interactive | error }
+enum EntryPhase { root_initializing | resolving | mounting | draining | returning | interactive | error }
 
 entity Stack {
     invocation: lifecycle/Invocation
@@ -79,6 +111,7 @@ entity Entry {
     stack: Stack
     parent: Entry?
     position: Integer
+    document_root_position: Integer
     screen: String
     parameters: Any
     visibility: Visibility
@@ -88,7 +121,7 @@ entity Entry {
     place: ReturnPlace?
     anchor_correction: Boolean
     authority: stack.current and visibility = visible
-    interactive: authority and phase = interactive
+    interactive: authority and phase = interactive and stack.invocation.command_center.focus_owner = function_view
 }
 
 config {
@@ -99,7 +132,7 @@ rule CreateInvocationRoot {
     when: invocation: lifecycle/Invocation.created
     ensures:
         let stack = Stack.created(invocation: invocation)
-        Entry.created(stack: stack, parent: null, position: 1,
+        Entry.created(stack: stack, parent: null, position: 1, document_root_position: 1,
             screen: "initial destination", parameters: invocation.tail,
             visibility: visible, phase: root_initializing, prepared: false,
             focus_pending: false, place: null, anchor_correction: false)
@@ -133,9 +166,10 @@ rule PushAfterNativeAdmission {
         source.visibility = covered
         source.anchor_correction = false
         let child = Entry.created(stack: source.stack, parent: source,
-            position: source.position + 1, screen: screen, parameters: parameters,
-            visibility: visible, phase: resolving, prepared: false,
-            focus_pending: true, place: null, anchor_correction: false)
+            position: source.position + 1, document_root_position: source.document_root_position,
+            screen: screen, parameters: parameters, visibility: visible, phase: resolving,
+            prepared: false, focus_pending: true, place: null, anchor_correction: false)
+        source.stack.invocation.command_center.focus_owner = loading_capture
         CaptureTargetsEntry(child)
 }
 
@@ -147,6 +181,30 @@ rule RefuseCeilingWithoutEviction {
     ensures: NavigationRefused(source, "Navigation limit reached")
 }
 
+rule PushFunctionAfterNativeAdmission {
+    when: FunctionPushRequested(source, mnemonic, tail, available, place)
+    requires: source.interactive
+    requires: available
+    requires: source.stack.depth < config.max_depth
+    ensures:
+        source.place = place
+        source.visibility = covered
+        source.anchor_correction = false
+        let child = Entry.created(stack: source.stack, parent: source,
+            position: source.position + 1, document_root_position: source.position + 1,
+            screen: mnemonic, parameters: tail, visibility: visible, phase: resolving,
+            prepared: false, focus_pending: true, place: null, anchor_correction: false)
+        source.stack.invocation.command_center.focus_owner = loading_capture
+        CaptureTargetsEntry(child)
+}
+
+rule RefuseFunctionPushWithoutCoveringSource {
+    when: FunctionPushRequested(source, mnemonic, tail, available, place)
+    requires: source.interactive
+    requires: not available or source.stack.depth = config.max_depth
+    ensures: NavigationRefused(source, "Unavailable function or navigation limit reached")
+}
+
 rule ReplaceAfterNativeAdmission {
     when: ReplaceAdmitted(source, screen, parameters, valid)
     requires: source.interactive
@@ -156,9 +214,10 @@ rule ReplaceAfterNativeAdmission {
         source.focus_pending = false
         source.anchor_correction = false
         let replacement = Entry.created(stack: source.stack, parent: source.parent,
-            position: source.position, screen: screen, parameters: parameters,
-            visibility: visible, phase: resolving, prepared: false,
-            focus_pending: true, place: null, anchor_correction: false)
+            position: source.position, document_root_position: source.document_root_position,
+            screen: screen, parameters: parameters, visibility: visible, phase: resolving,
+            prepared: false, focus_pending: true, place: null, anchor_correction: false)
+        source.stack.invocation.command_center.focus_owner = loading_capture
         CaptureTargetsEntry(replacement)
         EntryRetired(source)
 }
@@ -173,10 +232,15 @@ rule BackRevealsOneRetainedParent {
         source.focus_pending = false
         source.anchor_correction = false
         parent.visibility = visible
-        parent.focus_pending = true
-        parent.anchor_correction = true
-        if pointer_resume:
-            source.stack.invocation.command_center.focus_owner = function_view
+        if parent.phase != error:
+            parent.phase = returning
+            parent.focus_pending = true
+            parent.anchor_correction = true
+        if pointer_resume or source.stack.invocation.command_center.focus_owner != command_bar:
+            source.stack.invocation.command_center.focus_owner = loading_capture
+        if source.document_root_position != parent.document_root_position:
+            DocumentRetired(source)
+            RevalidateRevealedQueries(parent)
         DiscardEntryInput(source)
         EntryRetired(source)
         EntryRevealed(parent)
@@ -218,15 +282,20 @@ rule FinishChildNativeHandoff {
     ensures:
         entry.phase = interactive
         entry.focus_pending = false
+        entry.stack.invocation.command_center.focus_owner = function_view
 }
 
 rule RestoreReadyEntryFocus {
     when: RestoreEntryFocus(entry)
-    requires: entry.interactive
+    requires: entry.authority
+    requires: entry.phase = returning
+    requires: entry.prepared
     requires: entry.focus_pending
     requires: entry.stack.invocation.command_center.focus_owner != command_bar
     ensures:
+        entry.phase = interactive
         entry.focus_pending = false
+        entry.stack.invocation.command_center.focus_owner = function_view
         EntryFocusRestored(entry)
 }
 
@@ -268,6 +337,11 @@ invariant EveryChildHasAnEarlierRetainedParent {
         (e.parent.stack = e.stack and e.parent.position = e.position - 1 and e.parent.visibility = covered))
 }
 
+invariant ADocumentBoundaryStartsAtItsRoot {
+    Entries.all(e => e.visibility = retired or e.parent = null or
+        e.document_root_position = e.parent.document_root_position or e.document_root_position = e.position)
+}
+
 invariant EntryPositionsAreUnique {
     Entries.all(e => e.visibility = retired or
         (e.stack.retained where position = e.position).count = 1)
@@ -283,18 +357,20 @@ surface FunctionNavigation {
         entry.focus_pending
     provides:
         PushAdmitted(entry, screen, parameters, valid, place) when entry.interactive and valid
+        FunctionPushRequested(entry, mnemonic, tail, available, place) when entry.interactive
         ReplaceAdmitted(entry, screen, parameters, valid) when entry.interactive and valid
         BackAdmitted(entry, pointer_resume) when entry.authority and entry.parent != null
         EntryResolved(entry, success) when entry.authority and entry.phase = resolving
         EntryCommitted(entry, usable_focus) when entry.authority and entry.phase = mounting
         EntryHandoffFinished(entry) when entry.authority and entry.phase = draining and entry.prepared and entry.stack.invocation.command_center.focus_owner != command_bar
-        RestoreEntryFocus(entry) when entry.interactive and entry.focus_pending and entry.stack.invocation.command_center.focus_owner != command_bar
+        RestoreEntryFocus(entry) when entry.authority and entry.phase = returning and entry.prepared and entry.focus_pending and entry.stack.invocation.command_center.focus_owner != command_bar
         EntryLayoutCommitted(entry, surviving_items) when entry.authority and entry.anchor_correction and entry.place != null
         EntryUserInteraction(entry) when entry.authority
     contracts:
         demands EntryPreparation
         fulfils RetainedPlace
         fulfils SiblingBrowsing
+        fulfils FunctionJourneys
     @guarantee TypedDestinationsAndRoot
         -- REQ-NV-001: names/parameters are validated in typed author APIs and at
         -- native admission. Invalid requests are refused without stack changes.
@@ -309,8 +385,9 @@ surface FunctionNavigation {
         -- Late covered/retired entry events cannot act. A query completion cannot
         -- itself navigate or claim input.
     @guarantee CommandFocusAndReturnPlace
-        -- REQ-NV-005,007: non-pointer Back preserves command text/focus. Restored
-        -- focus waits for function resume; a pointer Back explicitly resumes it.
+        -- REQ-NV-005,007: keyboard Back preserves command text/focus when command
+        -- owns input. Restored focus waits for function resume and native handoff;
+        -- a pointer Back explicitly resumes it.
         -- Correction runs on reveal and query-result layout commits only, until
         -- the first subsequent user scroll/key/pointer event; the Back-initiating
         -- event and programmatic restoration are not subsequent user intent.

@@ -58,8 +58,9 @@ export async function buildHostRuntime(root:string,directory:string,{minify=true
   const imports=Object.fromEntries([...new Set(Object.values(modules).map(m=>m.entry))].map(name=>['@command-center/runtime/'+name,'browser/'+name+'.js']));
   const nodeImports=Object.fromEntries(Object.keys(imports).map(name=>[name,'./node/'+name.split('/').at(-1)+'.mjs']));
   await fs.writeFile(path.join(directory,'loader.mjs'),`import {registerHooks} from 'node:module';const imports=${JSON.stringify(nodeImports)};registerHooks({resolve(specifier,context,next){if(Object.hasOwn(imports,specifier))return {url:new URL(imports[specifier],import.meta.url).href,shortCircuit:true};if(specifier.startsWith('@command-center/runtime/'))throw new Error('Unsupported host runtime module: '+specifier);return next(specifier,context);}});\n`);
-  const hash=createHash('sha256').update(String(API_EPOCH));
+  const retainedNavigation=true;
+  const hash=createHash('sha256').update(JSON.stringify({apiEpoch:API_EPOCH,retainedNavigation}));
   async function scan(base:string){for(const f of (await fs.readdir(base,{withFileTypes:true})).sort((a,b)=>a.name.localeCompare(b.name))){const file=path.join(base,f.name);if(f.isDirectory())await scan(file);else hash.update(path.relative(directory,file)).update(await fs.readFile(file));}}
-  await scan(directory);const manifest={apiEpoch:API_EPOCH,fingerprint:hash.digest('hex'),imports};
+  await scan(directory);const manifest={apiEpoch:API_EPOCH,retainedNavigation,fingerprint:hash.digest('hex'),imports};
   await fs.writeFile(path.join(directory,'runtime.json'),JSON.stringify(manifest,null,2)+'\n');return manifest;
 }

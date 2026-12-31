@@ -51,6 +51,7 @@ Each Apply request SHALL identify the immutable candidate revision to activate; 
 ### REQ-PK-008: Relaunch an affected open function
 
 WHEN a published installation changes the code revision of an open function, THE SYSTEM SHALL use a shared host lifecycle effect to retire that invocation and relaunch its mnemonic without tail or arguments, regardless of which client initiated activation. Drafts and navigation SHALL be discarded. Removal, reassignment or incompatibility of the open function SHALL cancel it. Failed activation and unrelated pack updates SHALL preserve the current invocation and draft. UI command handlers SHALL NOT own these lifecycle decisions. Hosts MAY observe committed changes asynchronously; old requests SHALL remain revision-pinned until reconciliation. Ordinary launches SHALL NOT restart workers.
+WHEN more than one document is retained, REQ-NV-014 SHALL govern the reset instead: changes to any retained provider clear the journey, and only the available original root provider can restart.
 
 **Rationale:** Explicit Apply has a simple fresh-start meaning.
 

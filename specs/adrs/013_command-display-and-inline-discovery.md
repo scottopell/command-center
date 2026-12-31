@@ -14,7 +14,7 @@ Clearing a successfully submitted command exposes rotating example placeholders.
 
 Remove the example list, index and timer. An inline chevron button toggles all registered functions, including while a command with a tail is displayed, without altering the input. Automatic typing completion and empty-field Down/Right discovery remain. Explicit selection launches the chosen function with no inherited tail.
 
-Keep the normalized, trimmed submitted text in the input and on the invocation. Internal navigation does not rewrite that original launch text. Function input ownership and buffering remain native and independent of the displayed command string. Invalid submissions still clear and show inline error feedback, the intentional correction exception. Cancellation clears the field.
+Keep the normalized, trimmed submitted text in the input and on the invocation. Local screen navigation does not rewrite that launch text. Across function documents, [ADR-023](023_cross-function-journeys.md) governs which launch text is displayed. Function input ownership and buffering remain native and independent of the displayed command string. Invalid submissions still clear and show inline error feedback, the intentional correction exception. Cancellation clears the field.
 
 Escape/Focus Command selects an unchanged submitted command for replacement, avoiding accidental concatenation when the operator types another mnemonic. An edited command draft retains its text. Direct pointer editing retains native insertion behavior. Focus alone does not open autocomplete; typing or explicit discovery does. Tab on an unchanged launch command with autocomplete closed resumes function input, preserving the keyboard return path.
 

@@ -298,9 +298,15 @@ final class ChromeCookieReaderTests: XCTestCase {
         XCTAssertTrue(shell.browserPanel.isHidden)
         XCTAssertEqual(shell.content.frame.maxY, shell.functionToolbar.frame.minY, accuracy: 1)
 
-        // Simulate a loading invocation and verify openBrowser refuses non-interactive and disallowed URLs.
+        // Attach an inert function view: the bridge rejects messages when no function document is attached.
+        // This invocation models the epoch-1 browser SDK, whose link requests do not contain a transition token.
         let invocation = Invocation("SLOW", "")
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let functionWeb = FunctionWebView(frame: shell.content.bounds, configuration: configuration)
+        shell.content.addSubview(functionWeb, positioned: .below, relativeTo: shell.overlay)
         shell.active = invocation
+        shell.web = functionWeb
         let gen = invocation.id
 
         // While loading, openBrowser must not open the side panel.
@@ -323,8 +329,8 @@ final class ChromeCookieReaderTests: XCTestCase {
         XCTAssertLessThan(shell.content.frame.width, closedContentWidth)
         XCTAssertEqual(shell.content.frame.maxY, shell.functionToolbar.frame.minY, accuracy: 1)
 
-        // Function content subviews never hold the side-panel WebView.
-        XCTAssertEqual(shell.content.subviews.filter { $0 is WKWebView }.count, 0)
+        // The function and its renderer stay attached separately from the side-panel WebView.
+        XCTAssertEqual(shell.content.subviews.compactMap { $0 as? WKWebView }, [functionWeb])
 
         weak var weakBrowserWeb: WKWebView?
         do {

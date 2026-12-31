@@ -19,7 +19,7 @@ See [ADR-017](../adrs/017_runtime-packs-and-transition-diagnostics.md). The host
 | **REQ-PK-005:** Build changes and apply manually | ✅ Complete | Watched, coalesced builds with visible candidate status and manual Apply. |
 | **REQ-PK-006:** Apply as a bounded maintenance operation | ✅ Complete | Admission/drain tests include disconnected clients and deadline postponement. |
 | **REQ-PK-007:** Activate matching code and contracts | ✅ Complete | Exact-generation readiness, stale-revision refusal and injected startup-failure recovery. |
-| **REQ-PK-008:** Relaunch an affected open function | ✅ Complete | Actual WebKit Apply & Relaunch drops tail/draft and retains an unrelated invocation. |
+| **REQ-PK-008:** Relaunch an affected open function | Native check open | Historical WebKit covered single-document relaunch. REQ-NV-014 adds a mixed-journey reset check. |
 | **REQ-PK-009:** Remove code while retaining data | ✅ Complete | Removal retains records; native-only purge requires removal first. |
 | **REQ-PK-010:** Keep system dependencies explicit | ✅ Complete | One explicit host-wired read-only STRAG dependency; folder system identity refused. |
 | **REQ-PK-011:** Adopt compatible host runtime updates automatically | ✅ Complete | Shared browser/worker runtime, immutable document generations and source-independent adoption checks. |
@@ -27,7 +27,7 @@ See [ADR-017](../adrs/017_runtime-packs-and-transition-diagnostics.md). The host
 | **REQ-PK-013:** Reclaim unused runtime generations | ✅ Complete | Shared OS leases, crash recovery, cache confinement and real WebKit resource rereads verified. |
 | **REQ-PK-014:** Manage packs from an agent CLI | ✅ Complete | Authenticated CLI, exact-candidate checks, shared lifecycle effects and live CLI-triggered relaunch verified. |
 
-**Progress:** 14 of 14 complete.
+**Progress:** 13 of 14 complete.
 
 ## Open Questions & Future Directions
 

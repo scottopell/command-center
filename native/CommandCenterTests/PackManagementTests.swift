@@ -95,6 +95,18 @@ private final class PackUIBackend: Backend {
         XCTAssertTrue(try XCTUnwrap(button("apply")).isEnabled)
     }
 
+    func testNavigationResetIsExplainedBeforeAndAfterApplying() throws {
+        let ready=pack("ready")
+        let presentation=try XCTUnwrap(PackPresentation(ready,relaunch:true,clearsHistory:true))
+        XCTAssertEqual(presentation.primaryTitle,"Apply & Clear History")
+        XCTAssertTrue(presentation.explanation.contains("clears navigation history"))
+        controller.render([ready]);try XCTUnwrap(button("apply")).performClick(nil)
+        let notice="Functions changed. Navigation history cleared; restarted NOTES."
+        controller.showNavigationReset(notice)
+        backend.requests[0].finish(["ok":true])
+        XCTAssertTrue(descendants(controller.panel.contentView!).compactMap{($0 as? NSTextField)?.stringValue}.contains(notice))
+    }
+
     func testSuccessfulRefreshClearsConnectionFailureWithoutReplacingCards() throws {
         controller.render([pack()]);let card=try XCTUnwrap(controller.rows.arrangedSubviews.first)
         controller.refresh();backend.requests[0].finish(["ok":false,"error":["message":"The local service is unavailable."]])

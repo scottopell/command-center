@@ -4,28 +4,67 @@ import AppKit
 
 extension Shell {
     func reloadCatalog(reconcile:Bool=true){
-        catalog=FunctionCatalog.installed(in:backend.directory);entries=catalog.commands.map{($0.mnemonic,$0.title)}
-        do {sdkRuntime=try SDKRuntime.selected(in:backend.directory,descriptor:catalog.runtime);runtimeError=nil}
+        catalog=FunctionCatalog.installed(in:backend.directory,resources:resources);entries=catalog.commands.map{($0.mnemonic,$0.title)}
+        do {sdkRuntime=try SDKRuntime.selected(in:backend.directory,descriptor:catalog.runtime,bundled:resources.runtime);runtimeError=nil}
         catch {runtimeError="Update required: the local SDK runtime is unavailable or incompatible. Reinstall CommandCenter and its service."}
         functionToolbar.setFunctions(entries)
         functionToolbar.setActiveFunction(active?.mnemonic)
         if reconcile{reconcileInstallation()}
     }
+    var hasNavigationHistory:Bool {
+        guard let current=active else{return false}
+        return !covered.isEmpty || current.entryDepth>1 || current.navigationHandshake?.kind == .cover
+    }
+    func journeyUsesPack(_ packID:String)->Bool {
+        if let active,active.contracts[active.mnemonic]?.packId == packID{return true}
+        return covered.contains {$0.invocation.contracts[$0.invocation.mnemonic]?.packId == packID}
+    }
+    private func explainNavigationReset(restarted mnemonic:String?=nil) {
+        let message=mnemonic.map{"Functions changed. Navigation history cleared; restarted \($0)."}
+            ?? "Functions changed. Navigation history cleared."
+        showTransientNotice(message,seconds:5)
+        management?.showNavigationReset(message)
+    }
+    func reconcileInstallation() {
+        let epoch=resources.runtime.manifest.apiEpoch
+        guard let current=active else{return}
+        let hasHistory=hasNavigationHistory
+        let effect=InstallationLifecycle.journeyEffect(for:covered.map{$0.invocation}+[current],catalog:catalog,supportedEpoch:epoch)
+        guard effect != .unchanged else{return}
+        let preserveDraft=hasHistory && (commandFocused || !commandShowsLaunch)
+        let ownsInput = !hasHistory || !commandFocused
+        // Use the same catalog that decided whether the original provider can restart.
+        if case .relaunch(let mnemonic)=effect,let target=availableTarget(mnemonic) {
+            let acceptedAt=ProcessInfo.processInfo.systemUptime
+            retire()
+            if !preserveDraft{clearCommandError()}
+            launch(Command(mnemonic:mnemonic,tail:""),target:target,submitted:mnemonic,acceptedAt:acceptedAt,ownsInput:ownsInput,replaceCommand:!preserveDraft)
+            if hasHistory{explainNavigationReset(restarted:mnemonic)}
+        } else {
+            cancel(preservingCommand:preserveDraft)
+            if hasHistory{explainNavigationReset()}
+        }
+    }
     func beginMeasurement(_ invocation:Invocation,kind:String,started:Double?=nil){
+        #if !RETAINED_NAVIGATION_PROBE
         invocation.measurement?.finish("superseded")
         let definition=invocation.contracts[invocation.mnemonic]
         let trace=TransitionMeasurement(mnemonic:invocation.mnemonic,command:invocation.commandText,kind:kind,token:invocation.transitionToken,packId:definition?.packId ?? "cc.system",functionId:definition?.id ?? invocation.mnemonic.lowercased(),revision:definition?.revision ?? "bundled",collector:collector,foreground:{[weak window] in NSApp.isActive && window?.occlusionState.contains(.visible)==true},started:started)
-        trace.context(["windowVisible":window.isVisible,"windowOcclusionVisible":window.occlusionState.contains(.visible),"thermalState":ProcessInfo.processInfo.thermalState.rawValue,"apiEpoch":invocation.apiEpoch ?? sdkRuntime.manifest.apiEpoch,"runtimeFingerprint":invocation.runtimeFingerprint ?? sdkRuntime.manifest.fingerprint,"checkedWith":definition?.checkedWith ?? "host build"])
+        trace.context(["appActive":NSApp.isActive,"windowVisible":window.isVisible,"windowOcclusionVisible":window.occlusionState.contains(.visible),"thermalState":ProcessInfo.processInfo.thermalState.rawValue,"apiEpoch":invocation.apiEpoch ?? sdkRuntime.manifest.apiEpoch,"runtimeFingerprint":invocation.runtimeFingerprint ?? sdkRuntime.manifest.fingerprint,"checkedWith":definition?.checkedWith ?? "host build"])
         let generation=invocation.id,token=invocation.transitionToken,noticeID=trace.id,mnemonic=invocation.mnemonic
         trace.onStraggler={ [weak self] in
             guard let self=self,self.active?.id==generation,self.active?.transitionToken==token else{return}
-            self.stragglerNotice.stringValue="Straggler detected · \(mnemonic)"
-            self.stragglerNotice.identifier=NSUserInterfaceItemIdentifier(noticeID)
-            DispatchQueue.main.asyncAfter(deadline:.now()+3){[weak self] in
-                guard let self=self,self.stragglerNotice.identifier?.rawValue==noticeID else{return};self.stragglerNotice.stringValue=""
-            }
+            self.showTransientNotice("Straggler detected · \(mnemonic)",id:noticeID,seconds:3)
         }
         invocation.measurement=trace
+        #endif
+    }
+    func showTransientNotice(_ message:String,id:String=UUID().uuidString,seconds:Double) {
+        transientNotice.stringValue=message
+        transientNotice.identifier=NSUserInterfaceItemIdentifier(id)
+        DispatchQueue.main.asyncAfter(deadline:.now()+seconds){[weak self] in
+            guard let self=self,self.transientNotice.identifier?.rawValue==id else{return};self.transientNotice.stringValue=""
+        }
     }
     func refreshPackBadge(){
         let directory=backend.directory

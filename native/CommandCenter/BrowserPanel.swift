@@ -84,19 +84,27 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate {
         self.externalOpener = externalOpener
         self.defaults = defaults
         self.chromeOpener = chromeOpener ?? { url in
+            #if !RETAINED_NAVIGATION_PROBE
             if let chromeURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome") {
                 NSWorkspace.shared.open([url], withApplicationAt: chromeURL, configuration: NSWorkspace.OpenConfiguration())
                 return true
             }
+            #endif
             return externalOpener(url)
         }
         self.localSourceOrigins = localSourceOrigins
+        #if !RETAINED_NAVIGATION_PROBE
         if let saved = defaults.string(forKey: Self.profileDefaultsKey), !saved.isEmpty {
             self.selectedProfile = saved
         }
+        #endif
         super.init(frame: .zero)
         buildUI()
+        #if RETAINED_NAVIGATION_PROBE
+        profilePopup.isEnabled = false
+        #else
         refreshProfiles()
+        #endif
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -289,6 +297,16 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate {
         return view
     }
 
+    #if RETAINED_NAVIGATION_PROBE
+    func loadProbePage() {
+        ensureWebView().loadHTMLString("""
+        <!doctype html>
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'">
+        <title>Inert browser fixture</title>
+        <label>Synthetic input <input></label>
+        """, baseURL: nil)
+    }
+    #else
     func open(url: URL) {
         guard ExternalLinks.allowed(url.absoluteString, localOrigins: localSourceOrigins()) != nil else {
             showNotice("Blocked disallowed URL.")
@@ -361,10 +379,14 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
+    #endif
+
     func reloadLoginFromChrome() {
+        #if !RETAINED_NAVIGATION_PROBE
         guard let target = currentURL ?? webView?.url else { return }
         teardownWebView()
         open(url: target)
+        #endif
     }
 
     func close() {
@@ -421,9 +443,14 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate {
     private func updateNavigationControls() {
         backButton.isEnabled = webView?.canGoBack ?? false
         forwardButton.isEnabled = webView?.canGoForward ?? false
+        #if RETAINED_NAVIGATION_PROBE
+        reloadLoginButton.isEnabled = false
+        openInChromeButton.isEnabled = false
+        #else
         let hasURL = (currentURL ?? webView?.url) != nil
         reloadLoginButton.isEnabled = hasURL
         openInChromeButton.isEnabled = hasURL
+        #endif
     }
 
     @objc private func goBack() { webView?.goBack() }
@@ -461,6 +488,9 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate {
             decisionHandler(.cancel)
             return
         }
+        #if RETAINED_NAVIGATION_PROBE
+        decisionHandler(url.absoluteString == "about:blank" ? .allow : .cancel)
+        #else
         let scheme = url.scheme?.lowercased() ?? ""
         // Never allow internal bundled commandcenter:// or local file:// URLs inside the side-panel browser.
         if scheme == "commandcenter" || scheme == "file" {
@@ -494,6 +524,7 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate {
             return
         }
         decisionHandler(.allow)
+        #endif
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -533,11 +564,13 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate {
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
+        #if !RETAINED_NAVIGATION_PROBE
         if navigationAction.targetFrame == nil,
            let url = navigationAction.request.url,
            ExternalLinks.allowed(url.absoluteString, localOrigins: localSourceOrigins()) != nil {
             open(url: url)
         }
+        #endif
         return nil
     }
 }

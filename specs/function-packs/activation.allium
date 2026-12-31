@@ -135,6 +135,10 @@ contract PackBoundary {
         -- committed installation changes host view lifetime: changed own code
         -- relaunches the bare mnemonic, removed/reassigned/unavailable code
         -- cancels, and unchanged code or failed activation preserves the view.
+        -- REQ-NV-014: when several function documents are retained, a change to
+        -- any retained provider clears the whole journey. Only the original
+        -- available provider can restart, at its bare mnemonic with command
+        -- editing preserved. Unrelated changes preserve the journey.
         -- Hosts reconcile asynchronously. View RPC contracts and revisions
         -- remain pinned to launch, including before reconciliation.
     @invariant NoDataRollback

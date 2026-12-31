@@ -3,22 +3,31 @@ import Foundation
 // REQ-PK-003/011/012: one host runtime, pinned immutably for each document.
 struct SDKRuntime {
     struct Descriptor:Decodable {let apiEpoch:Int;let fingerprint:String;let directory:String}
-    struct Manifest:Decodable {let apiEpoch:Int;let fingerprint:String;let imports:[String:String]}
+    struct Manifest:Decodable {
+        let apiEpoch:Int;let fingerprint:String;let imports:[String:String]
+        let retainedNavigation:Bool?
+        var supportsRetainedNavigation:Bool {retainedNavigation==true}
+    }
     let directory:URL
     let manifest:Manifest
     private var lease:SDKRuntimeLease?
+    #if !RETAINED_NAVIGATION_PROBE
     static let bundled=try! SDKRuntime(directory:Bundle.main.resourceURL!.appendingPathComponent("toolchain/runtime"))
+    static func selected(in data:URL,descriptor:Descriptor?) throws -> SDKRuntime {
+        try selected(in:data,descriptor:descriptor,bundled:bundled)
+    }
+    #endif
     init(directory:URL) throws {
         self.directory=directory
         manifest=try JSONDecoder().decode(Manifest.self,from:Data(contentsOf:directory.appendingPathComponent("runtime.json")))
         guard manifest.fingerprint.range(of:"^[a-f0-9]{64}$",options:.regularExpression) != nil,
               manifest.imports.values.allSatisfy({$0.hasPrefix("browser/") && !$0.split(separator:"/").contains("..")}) else{throw NSError(domain:"Invalid local SDK runtime",code:1)}
     }
-    static func selected(in data:URL,descriptor:Descriptor?) throws -> SDKRuntime {
+    static func selected(in data:URL,descriptor:Descriptor?,bundled:SDKRuntime) throws -> SDKRuntime {
         var selected=bundled
         if let descriptor=descriptor {
             let source=URL(fileURLWithPath:descriptor.directory).resolvingSymlinksInPath()
-            let allowed=[data.appendingPathComponent("service/toolchain/runtime"),Bundle.main.resourceURL!.appendingPathComponent("toolchain/runtime")]
+            let allowed=[data.appendingPathComponent("service/toolchain/runtime"),bundled.directory]
             guard allowed.contains(where:{$0.resolvingSymlinksInPath()==source}) else{throw NSError(domain:"Invalid host runtime location. Reinstall the local service.",code:1)}
             selected=try SDKRuntime(directory:source)
             guard selected.manifest.fingerprint==descriptor.fingerprint,selected.manifest.apiEpoch==descriptor.apiEpoch else{throw NSError(domain:"Host runtime changed while loading. Try again.",code:1)}
