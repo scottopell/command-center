@@ -34,7 +34,7 @@ WHEN a registry-declared mutation resolves successfully under REQ-BW-006, THE SY
 
 THE SYSTEM SHALL display retained query content while stale queries revalidate on entry reveal or explicit refresh. A failed refresh SHALL retain available results with a visible warning and last successful check time; an uncached failure SHALL expose a read error. Source observation times SHALL remain distinct from query-check times. Query refresh SHALL NOT reinitialize component state or turn a confirmed write into a failed mutation. Continuous polling and unsolicited application-wide refresh events SHALL NOT be required.
 
-Native screen Refresh SHALL reread each unique eligible worker query mounted in the current entry with its current inputs. It SHALL exclude covered screens, unmounted sections and inactive cached inputs. A partial failure SHALL preserve successful updates and available cached results. Screen Refresh SHALL NOT write data or start a source sync or import.
+Native screen Refresh SHALL reread each unique declared data query (`useDataQuery`) mounted in the current entry of an opted-in function with its current inputs. It SHALL exclude direct `useWorkerQuery` reads, covered screens, unmounted sections and inactive cached inputs. A partial failure SHALL preserve successful updates and available cached results. Screen Refresh SHALL NOT write data or start a source sync or import.
 
 **Rationale:** Freshness remains visible without replacing useful content with a loading screen.
 

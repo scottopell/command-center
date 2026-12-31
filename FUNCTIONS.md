@@ -77,7 +77,7 @@ To inspect a Phoenix tool's input schema before authoring a pack, see [Phoenix t
 
 ## Shared data queries and filters
 
-Declare reads at module scope with `defineQuery` and call `useDataQuery` in the view. Regular and filtered queries share the validated worker inputs, invocation cache, cancellation, Back revalidation and mutation invalidation used by `useWorkerQuery`. Keep `useWorkerQuery` for existing views or when you need lower-level composition. Neither API gives authors separate cache or transport policy.
+Declare reads at module scope with `defineQuery` and call `useDataQuery` in the view. Regular and filtered queries share the validated worker inputs, invocation cache, cancellation, Back revalidation and mutation invalidation used by `useWorkerQuery`. Keep `useWorkerQuery` for existing views or when you need lower-level composition. Neither API gives authors separate cache or transport policy. A function that opts into `refresh: 'mounted-reads'` gives the native Refresh control its current screen’s `useDataQuery` reads. Direct `useWorkerQuery` reads are not included.
 
 ```tsx
 import {defineQuery, useDataQuery, QueryContent, FilterBar, text, choice} from '@command-center/sdk/queries';
