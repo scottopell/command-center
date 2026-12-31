@@ -1,6 +1,6 @@
 import {useMemo} from 'react';
 import {z} from 'zod';
-import {FunctionHeader,defineFunction,defineScreen,defineScreens,useNavigation} from '../../packages/sdk/src/framework.tsx';
+import {FunctionHeader,defineFunction,defineScreen,defineScreens,useNativeScreenRefresh,useNavigation} from '../../packages/sdk/src/framework.tsx';
 import {choice,dateRange,defineQuery,FilterBar,QueryContent,QueryStatus,toggle,useDataQuery} from '../../packages/sdk/src/queries.tsx';
 import {stragContract,type TransitionRecord} from '../../packages/contracts/src/diagnostics.ts';
 import {useReadingFind} from '../shared/reading-find.tsx';
@@ -55,6 +55,7 @@ const screens=defineScreens({detail:defineScreen({params:z.strictObject({id:z.st
 
 function StragView(){
   const navigation=useNavigation(screens),query=useDataQuery(transitions),catalog=useDataQuery(functionCatalog,{});
+  const nativeRefresh=useNativeScreenRefresh();
   const {mnemonic,includeSlow}=query.filters,{show}=query.resultFilters;
   const mnemonics=catalog.data?.mnemonics;
   const options=useMemo(()=>{
@@ -70,7 +71,7 @@ function StragView(){
 
   return <div className="function">
     <FunctionHeader context="Local history">
-      <button type="button" aria-disabled={refreshUnavailable} onClick={refresh}>Refresh</button>
+      {!nativeRefresh&&<button type="button" aria-disabled={refreshUnavailable} onClick={refresh}>Refresh</button>}
     </FunctionHeader>
     <main>
       <FilterBar query={query} options={options} ariaLabel="Transition filters"/>
@@ -101,4 +102,4 @@ function StragView(){
     <footer>30 days · At most 10000 records · No buffered text or worker payloads</footer>
   </div>;
 }
-export const strag=defineFunction({mnemonic:'STRAG',title:'Transition diagnostics',screens,prepare({tail}){if(tail.trim())throw new Error('STRAG takes no tail arguments');return {};},View:StragView});
+export const strag=defineFunction({mnemonic:'STRAG',title:'Transition diagnostics',screens,refresh:'mounted-reads',prepare({tail}){if(tail.trim())throw new Error('STRAG takes no tail arguments');return {};},View:StragView});

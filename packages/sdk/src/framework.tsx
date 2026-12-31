@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom';
 import { z } from 'zod';
 import { AppError } from './contracts.ts';
 import { InvocationQueries, InvocationQueryProvider, EntryQueryProvider, type ReadClient, type QueryTransportOptions } from './queries.tsx';
-import { EntryPresentationContext, invalidateAfterCommit, type EntryPresentation } from './query-session.tsx';
+import { EntryPresentationContext, MountedReads, invalidateAfterCommit, type EntryPresentation } from './query-session.tsx';
 import { functionTarget } from './function-navigation.ts';
 import { capturePosition, restorePosition, type ReturnPosition } from './viewport.ts';
 import {snapshotSequence,adjacent,type SequenceInput,type SiblingSequence} from './sequence.ts';
@@ -12,11 +12,11 @@ import {snapshotSequence,adjacent,type SequenceInput,type SiblingSequence} from 
 export interface Client extends ReadClient { openExternal(url:string):Promise<void>; openBrowser(url:string):Promise<void> }
 export interface CommandContext {tail:string}
 export interface ResolveContext extends CommandContext {signal:AbortSignal;client:Client}
-export interface FunctionDefinition<P> {mnemonic:string;title:string;prepare(ctx:CommandContext):P;View:React.ComponentType<NoInfer<P>>;screens?:ScreenRegistry}
+export interface FunctionDefinition<P> {mnemonic:string;title:string;prepare(ctx:CommandContext):P;View:React.ComponentType<NoInfer<P>>;screens?:ScreenRegistry;refresh?:'mounted-reads'}
 export interface ScreenDefinition<P=any,I extends z.ZodType=z.ZodType> {params:I;View:React.ComponentType<P>}
 export type ScreenRegistry=Record<string,ScreenDefinition<any,any>>;
 // REQ-FF-001, REQ-NV-001: inference comes from resolution; typed destinations are immutable metadata.
-export function defineFunction<R extends(ctx:CommandContext)=>any,S extends ScreenRegistry={}>(definition:{mnemonic:string;title:string;prepare:R & (ReturnType<R> extends PromiseLike<unknown>?never:unknown);View:React.ComponentType<NoInfer<ReturnType<R>>>;screens?:S}){return definition;}
+export function defineFunction<R extends(ctx:CommandContext)=>any,S extends ScreenRegistry={}>(definition:{mnemonic:string;title:string;prepare:R & (ReturnType<R> extends PromiseLike<unknown>?never:unknown);View:React.ComponentType<NoInfer<ReturnType<R>>>;screens?:S;refresh?:'mounted-reads'}){return definition;}
 export function defineScreen<I extends z.ZodType>(definition:{params:I;View:React.ComponentType<z.output<I>>}):ScreenDefinition<z.output<I>,I>{return Object.freeze(definition);}
 export interface LinkProps extends Omit<React.AnchorHTMLAttributes<HTMLAnchorElement>,'href'|'target'|'rel'|'onClick'|'onError'> {
   href:string;
@@ -42,6 +42,8 @@ type FunctionNavigation={pushFunction(name:string,options?:{tail?:string}):void}
 type NavigationIntent='push'|'replace'|'collection';
 type Navigation<S extends ScreenRegistry>={pushSequence<K extends keyof S&string>(screen:K,sequence:SequenceInput<z.input<S[K]['params']>>):void;push<K extends keyof S&string>(screen:K,params:z.input<S[K]['params']>):void;replace<K extends keyof S&string>(screen:K,params:z.input<S[K]['params']>):void};
 const PresentationContext=createContext<Presentation|null>(null);
+// A function can retain its existing inline control on hosts without native Refresh.
+export function useNativeScreenRefresh(){return !!useContext(PresentationContext)?.mountedReads;}
 export function useOpenExternal(){const scope=useContext(PresentationContext);if(!scope)throw new Error('Source links require an active entry');return scope.openExternal;}
 export function useOpenBrowser(){const scope=useContext(PresentationContext);if(!scope)throw new Error('Browser links require an active entry');return scope.openBrowser;}
 export function useFunctionNavigation():FunctionNavigation{const scope=useContext(PresentationContext);if(!scope)throw new Error('Navigation requires an entry provider.');return scope.functions;}
@@ -66,6 +68,7 @@ interface Host {
   reply(id:number,body:any):void;handoff(segments:string[],token?:string):void;activate(token?:string):void;pause():void;dispose():void;
   admitEntry(entryId:string):void;back():boolean;step(direction:-1|1):void;selectAllDisplay(entryId:string):void;diagnostics():unknown;
   cover():void;reveal(token:string):void;refuseEntry(message:string):void;ownerCommitted():void;
+  refresh(entryId:string,transitionToken:string,requestToken:number):boolean;
 }
 declare global {interface Window {webkit?:{messageHandlers:{commandCenter:{postMessage(message:unknown):void}}};commandCenterHost:Host}}
 type Presentation=EntryPresentation&{
@@ -85,6 +88,7 @@ export function mount<P>(definition:FunctionDefinition<P>,tail:string) {
   const capabilities=new URLSearchParams(location.search);
   const retainedNavigation=capabilities.get('retainedNavigation')==='1';
   const browserLinksAdvertised=capabilities.get('openBrowser')==='1';
+  const nativeRefresh=definition.refresh==='mounted-reads'&&capabilities.get('screenRefresh')==='1';
   let disposed=false,covered=false,interactive=false,sequence=0,entrySequence=0,transitionSequence=0,revision=0;
   let sourceGesture:object|null=null;
   let entries:Entry[]=[];
@@ -110,6 +114,28 @@ export function mount<P>(definition:FunctionDefinition<P>,tail:string) {
     send({kind:'rpc',id,function:fn,operation:op,input,entryId:options.entryId,...(transitionToken===undefined?{}:{transitionToken})});
   });
   const data=new InvocationQueries({request,isInteractive:owned});
+  let refreshScheduled=false,refreshSequence=0,lastRefreshState='';
+  let refreshGrant:{entry:Entry;revision:number;requestToken:number}|undefined;
+  function notifyRefresh(){
+    if(!nativeRefresh||disposed||refreshScheduled)return;
+    refreshScheduled=true;
+    queueMicrotask(()=>{
+      refreshScheduled=false;
+      const entry=current(),reads=entry?.presentation.mountedReads;
+      if(!entry||!reads||!visible(entry)){refreshGrant=undefined;lastRefreshState='';return;}
+      const {revision,available,busy,allowed}=reads.state();
+      const enabled=owned(entry.id)&&allowed;
+      if(!enabled)refreshGrant=undefined;
+      else if(refreshGrant?.entry!==entry||refreshGrant.revision!==revision){
+        refreshGrant={entry,revision,requestToken:++refreshSequence};
+      }
+      const message={kind:'refreshState',entryId:entry.id,transitionToken:entry.transitionToken,available,busy,requestToken:refreshGrant?.requestToken??null};
+      const signature=JSON.stringify(message);
+      if(signature!==lastRefreshState){lastRefreshState=signature;send(message);}
+    });
+  }
+  const stopRefreshEvents=nativeRefresh?data.queryClient.getQueryCache().subscribe(event=>{if(event.type==='updated')notifyRefresh();}):undefined;
+  function revokeRefresh(){refreshGrant=undefined;notifyRefresh();}
   function initial(entry:Entry):HTMLElement {
     const viewport=entry.viewport;if(!viewport)throw new Error('The entry viewport is not attached.');
     const markers=viewport.querySelectorAll<HTMLElement>('[data-initial-focus]');
@@ -183,13 +209,14 @@ export function mount<P>(definition:FunctionDefinition<P>,tail:string) {
         const owner=contextOwner=Symbol();sendContext(context);
         return ()=>{if(contextOwner===owner){contextOwner=undefined;if(isCurrent())sendContext('');}};
       },
+      mountedReads:nativeRefresh?new MountedReads(data.queryClient,notifyRefresh):undefined,
       functions:{pushFunction:(name,options)=>{
         if(!canAct())return;
         if(!retainedNavigation){notice('Opening another function requires a newer CommandCenter app.');return;}
         let target:ReturnType<typeof functionTarget>;
         try{target=functionTarget(name,options);}catch{if(canAct())notice('Invalid function target.');return;}
         if(!canAct())return;
-        pendingNavigation={intent:'function'};clearGestures();
+        pendingNavigation={intent:'function'};clearGestures();revokeRefresh();
         send({kind:'pushFunction',entryId:id,transitionToken:current()!.transitionToken,...target});
       }},
       openExternal:openLink('openExternal'),openBrowser:openLink('openBrowser'),
@@ -231,7 +258,7 @@ export function mount<P>(definition:FunctionDefinition<P>,tail:string) {
     if(intent==='back'&&entries.length===1)return false;
     const target=intent==='back'?entries[entries.length-2]:next!;
     const token=intent==='back'?`transition-${++transitionSequence}`:target.transitionToken;
-    pendingNavigation=intent==='back'?{intent,entryId:target.id,token}:{intent,next:target};clearGestures();
+    pendingNavigation=intent==='back'?{intent,entryId:target.id,token}:{intent,next:target};clearGestures();revokeRefresh();
     send({kind:'entryRequest',entryId:target.id,fromEntryId:from.id,fromTransitionToken:from.transitionToken,depth:entries.length+(intent==='push'?1:intent==='back'?-1:0),intent,transitionToken:token,transitionKind:intent==='replace'&&target.siblings?'sibling':intent});
     return true;
   }
@@ -258,7 +285,7 @@ export function mount<P>(definition:FunctionDefinition<P>,tail:string) {
     entry.siblings=siblings;requestEntry('replace',entry);
   }
   function publishSiblings(){const entry=current();if(entry&&visible(entry))send({kind:'siblings',entryId:entry.id,transitionToken:entry.transitionToken,index:entry.siblings?entry.siblings.index+1:0,count:entry.siblings?.items.length??0});}
-  function render() {if(!disposed)root.render(<RuntimeRoot revision={++revision}/>);}
+  function render() {if(!disposed){root.render(<RuntimeRoot revision={++revision}/>);notifyRefresh();}}
   function EntryHost({entry,shown}:{entry:Entry;shown:boolean}) {
     const {transitionToken:token,props,error,presentation}=entry;
     useLayoutEffect(()=>{if(shown&&props!==undefined&&error===undefined)return prepare(entry,token);},[shown,props,error,token]);
@@ -309,6 +336,16 @@ export function mount<P>(definition:FunctionDefinition<P>,tail:string) {
     return entry;
   }
   window.commandCenterHost={
+    refresh(entryId,transitionToken,requestToken){
+      const entry=current(),grant=refreshGrant;
+      if(!entry||!owned(entryId)||entry.transitionToken!==transitionToken||grant?.entry!==entry||grant.requestToken!==requestToken)return false;
+      if(!entry.presentation.mountedReads?.refresh(grant.revision))return false;
+      revokeRefresh();
+      // An explicit action ends any retained-Back position correction. Query
+      // commits from this refresh must not redirect the user's current focus.
+      if(entry.position)entry.position.correcting=false;
+      return true;
+    },
     cover(){
       const entry=current();
       if(!entry||!visible(entry)||entry.phase!=='interactive'||pendingNavigation?.intent!=='function')throw new Error('No pending function navigation to cover');
@@ -342,7 +379,7 @@ export function mount<P>(definition:FunctionDefinition<P>,tail:string) {
       // A command-focus resume can arrive before a refusal. Ownership is still gated by pendingNavigation.
       interactive=true;entry.phase='interactive';entry.interactiveAt=performance.now();entry.restoring=false;publishSiblings();render();
     },
-    pause(){interactive=false;clearGestures();},
+    pause(){interactive=false;clearGestures();revokeRefresh();},
     admitEntry(entryId){
       const transition=pendingNavigation;if(disposed||covered||!transition||transition.intent==='function')return;
       if(('next' in transition?transition.next.id:transition.entryId)!==entryId)return;
@@ -362,7 +399,7 @@ export function mount<P>(definition:FunctionDefinition<P>,tail:string) {
       document.getSelection()?.selectAllChildren(entry.viewport);copySelectionFor(entryId);
     },
     diagnostics(){return {depth:entries.length,activeEntry:current()?.id,entries:entries.map(e=>({id:e.id,screen:e.name,phase:e.phase,visible:visible(e),sequenceCount:e.siblings?.items.length??0,sequenceIndex:e.siblings?e.siblings.index+1:0,ageMs:Math.round(performance.now()-e.createdAt),preparedMs:e.preparedAt===null?null:Math.round(e.preparedAt-e.transitionAt),interactiveMs:e.interactiveAt===null?null:Math.round(e.interactiveAt-e.transitionAt)})),...data.diagnostics(),deliveryWaiters:pending.size};},
-    dispose(){if(disposed)return;disposed=true;interactive=false;clearGestures();discardPending();for(const entry of entries)retireEntry(entry);entries=[];data.dispose();root.unmount();for(const waiter of pending.values()){waiter.cleanup();waiter.reject(new AppError('retired','Invocation retired'));}pending.clear();},
+    dispose(){if(disposed)return;disposed=true;interactive=false;refreshGrant=undefined;stopRefreshEvents?.();clearGestures();discardPending();for(const entry of entries)retireEntry(entry);entries=[];data.dispose();root.unmount();for(const waiter of pending.values()){waiter.cleanup();waiter.reject(new AppError('retired','Invocation retired'));}pending.clear();},
   };
   const editing=(node:Node|null)=>{const element=node instanceof Element?node:node?.parentElement;return !!element?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])');};
   // REQ-NV-012: document shortcuts can leave ordinary editable key behavior alone.

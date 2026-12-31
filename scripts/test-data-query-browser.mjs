@@ -17,12 +17,12 @@ Runs the synthetic query views by default. --strag runs the built-in STRAG over 
 Uses temporary state and loopback only; does not start CommandCenter.app or install anything.`;
 const {values}=parseArgs({options:{
   dist:{type:'string'},'playwright-core':{type:'string'},chromium:{type:'string'},
-  drqs:{type:'boolean'},host:{type:'boolean'},strag:{type:'boolean'},'slow-chrome':{type:'boolean'},notes:{type:'boolean'},'notes-artifact':{type:'string'},help:{type:'boolean'},
+  drqs:{type:'boolean'},host:{type:'boolean'},strag:{type:'boolean'},'slow-chrome':{type:'boolean'}, 'strag-refresh':{type:'boolean'},notes:{type:'boolean'},'notes-artifact':{type:'string'},help:{type:'boolean'},
 }});
 const options={dist:values.dist,playwrightCore:values['playwright-core'],chromium:values.chromium};
 const artifact=values['notes-artifact'];
 if(values.help)console.log(usage);
-else if(!Object.values(options).every(Boolean)||artifact===''||[values.drqs,values.host,values.strag,values['slow-chrome'],values.notes||artifact].filter(Boolean).length>1) {
+else if(!Object.values(options).every(Boolean)||artifact===''||[values.drqs,values.host,values.strag,values['slow-chrome'],values['strag-refresh'],values.notes||artifact].filter(Boolean).length>1) {
   console.error(usage);
   process.exitCode=1;
 }else if(values.drqs) {
@@ -33,6 +33,10 @@ else if(!Object.values(options).every(Boolean)||artifact===''||[values.drqs,valu
   const {hostScenario}=await import('../tests/fixtures/host-renderer.mjs');
   const {hostSnapshot,check}=hostScenario();
   await withRenderer({...options,mnemonic:'HOST',hostSnapshot},check);
+}else if(values['strag-refresh']) {
+  const {stragRefreshScenario}=await import('../tests/fixtures/strag-refresh-renderer.mjs');
+  const {stragRead,check}=stragRefreshScenario();
+  await withRenderer({...options,mnemonic:'STRAG',stragRead},check);
 }else if(values.strag) {
   await withRenderer({...options,mnemonic:'STRAG'},checkStrag);
 }else if(values['slow-chrome']) {

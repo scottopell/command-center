@@ -1,4 +1,4 @@
-import React,{useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react';
+import React,{useCallback,useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {operationFor,type WorkerContract,type ReadOperation,type OperationInput,type OperationOutput} from './contracts.ts';
 import {useOperationQuery} from './query-session.tsx';
 import {FilterController,customRange,localDate,relativeRange,type FilterFields,type FilterValues,type FilterChange,type ChoiceOption,type DateRangeValue,type FilterField} from './filters.ts';
@@ -58,11 +58,15 @@ export function useDataQuery<C extends WorkerContract,K extends ReadOperation<C>
   },[controller]);
   const pageSize=controlled?.pageSize??100;
   const [worker,op]=definition.operation;
+  const appliedIsCurrent=useCallback(()=>{
+    const latest=controller.getSnapshot();
+    return !latest.invalidDates.size&&!latest.isDebouncing&&latest.applied===state.applied&&latest.page===state.page;
+  },[controller,state.applied,state.page]);
   const {query,inputError,scope,isCurrent,refetch}=useOperationQuery(worker,op,()=>{
     if(state.invalidDates.size)throw new Error('Enter a valid date.');
     return controlled?controlled.toInput(state.applied,{page:state.page,offset:state.page*pageSize,pageSize})
       : inputOrOptions as OperationInput<C,K>;
-  });
+  },controlled?{isCurrent:appliedIsCurrent,subscribe:controller.subscribe}:undefined);
   const data=query?.data,dataUpdatedAt=query?.dataUpdatedAt??0;
   // Capture displayed data and its selection together at commit, before a new
   // key can render. Regular reads never borrow a different key's results.
@@ -71,10 +75,7 @@ export function useDataQuery<C extends WorkerContract,K extends ReadOperation<C>
     if(controlled&&data!==undefined)previous.current={scope,data,at:dataUpdatedAt,filters:state.applied,page:state.page};
   },[controlled,scope,data,dataUpdatedAt,state.applied,state.page]);
   const retained=controlled&&data===undefined&&previous.current?.scope===scope?previous.current:null;
-  const currentSelection=()=>{
-    const latest=controller.getSnapshot();
-    return !latest.invalidDates.size&&!latest.isDebouncing&&latest.applied===state.applied&&latest.page===state.page&&isCurrent();
-  };
+  const currentSelection=()=>appliedIsCurrent()&&isCurrent();
   const result:DataQueryResult<OperationOutput<C,K>>={
     data:data!==undefined?data:retained?.data,error:inputError??query?.error??null,isPending:query?.isPending??false,
     isFetching:query?.isFetching??false,isSuccess:query?.isSuccess??false,dataUpdatedAt:retained?.at??dataUpdatedAt,

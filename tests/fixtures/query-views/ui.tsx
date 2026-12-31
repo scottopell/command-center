@@ -26,6 +26,7 @@ function QueryViews({tail}:{tail:string}) {
   const query=useDataQuery(list,{initialFilters:{search:tail}});
   const [key,setKey]=useState<'first'|'second'>('first');
   const sibling=useDataQuery(independent,{key});
+  useDataQuery(independent,{key}); // The mounted Refresh batch should read this key only once.
   const navigation=useNavigation(screens);
   return <div className="function">
     <header className="function-header"><strong>QVIEW</strong><span>Synthetic query views</span></header>
@@ -47,4 +48,4 @@ function QueryViews({tail}:{tail:string}) {
   </div>;
 }
 
-export const queryViews=defineFunction({mnemonic:'QVIEW',title:'Synthetic query views',prepare:({tail})=>({tail}),View:QueryViews,screens});
+export const queryViews=defineFunction({mnemonic:'QVIEW',title:'Synthetic query views',refresh:'mounted-reads',prepare:({tail})=>({tail}),View:QueryViews,screens});
