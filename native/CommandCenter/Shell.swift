@@ -1,4 +1,5 @@
 import AppKit
+import CoreFoundation
 import WebKit
 import QuartzCore
 
@@ -180,6 +181,7 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
         backButton.target=self;backButton.action=#selector(pointerBack)
         functionChrome.previous.target=self;functionChrome.previous.action=#selector(previousSibling)
         functionChrome.next.target=self;functionChrome.next.action=#selector(nextSibling)
+        functionChrome.refresh.target=self;functionChrome.refresh.action=#selector(refreshScreen)
         packsButton.target=self;packsButton.action=#selector(showPackManagement);packsButton.refusesFirstResponder=true
         transientNotice.font = .monospacedSystemFont(ofSize:11,weight:.medium);transientNotice.textColor=commandOrange
         transientNotice.setContentHuggingPriority(.required,for:.horizontal)
@@ -448,21 +450,22 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
         content.addSubview(view,positioned:.below,relativeTo:overlay)
         NSLayoutConstraint.activate([view.leadingAnchor.constraint(equalTo:content.leadingAnchor),view.trailingAnchor.constraint(equalTo:content.trailingAnchor),view.topAnchor.constraint(equalTo:content.topAnchor),view.bottomAnchor.constraint(equalTo:content.bottomAnchor)])
         let launchURL=RetainedNavigation.launchURL(parsed,supportsRetainedNavigation:invocation.supportsRetainedNavigation)
-        #if RETAINED_NAVIGATION_PROBE
-        let initialURL=launchURL
-        #else
-        // Advertise browser links independently of retained navigation, without re-encoding the command tail.
+        // Advertise host controls without re-encoding the command tail. The SDK decides which screens opt in.
         var components=URLComponents(url:launchURL,resolvingAgainstBaseURL:false)!
-        components.percentEncodedQueryItems=(components.percentEncodedQueryItems ?? [])+[URLQueryItem(name:"openBrowser",value:"1")]
-        let initialURL=components.url!
+        var query=components.percentEncodedQueryItems ?? []
+        query.append(URLQueryItem(name:"screenRefresh",value:"1"))
+        #if !RETAINED_NAVIGATION_PROBE
+        query.append(URLQueryItem(name:"openBrowser",value:"1"))
         #endif
+        components.percentEncodedQueryItems=query
+        let initialURL=components.url!
         view.initialDocumentURL=initialURL
         view.load(URLRequest(url:initialURL))
         presentFunction()
     }
     func pauseFunction() {
         window.functionCanOwnFocus=false
-        guard let invocation=active else{return};invocation.ownsInput=false;web?.keyboardAllowed=false;updateBackControl()
+        guard let invocation=active else{return};invocation.ownsInput=false;invocation.revokeRefreshGrant();web?.keyboardAllowed=false;updateBackControl()
         web?.evaluateJavaScript("window.commandCenterHost?.pause()",completionHandler:nil)
     }
     @objc func focusCommand() {
@@ -482,6 +485,7 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
     }
     func validateMenuItem(_ item:NSMenuItem) -> Bool {
         if item.action == #selector(backShortcut){return browserFocused ? browserPanel.webView?.canGoBack == true : canGoBack}
+        if item.action == #selector(refreshScreen){return functionChrome.refresh.isEnabled && window.isKeyWindow}
         if item.action == #selector(previousSibling){return functionChrome.previous.isEnabled}
         if item.action == #selector(nextSibling){return functionChrome.next.isEnabled}
         return true
@@ -494,14 +498,31 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
         backButton.isEnabled=canGoBack
         guard let i=i else{
             functionChrome.previous.isEnabled=false;functionChrome.next.isEnabled=false
+            functionChrome.updateRefresh()
             return
         }
         let title=i.contracts[i.mnemonic]?.title ?? i.mnemonic
         let ready=i.allowsMutation,index=i.siblingIndex,count=i.siblingCount
         functionChrome.update(mnemonic:i.mnemonic,title:title,context:i.entryContext,index:index,count:count,previousEnabled:ready && index>1,nextEnabled:ready && index<count)
+        functionChrome.updateRefresh(available:i.refreshState.available,busy:i.refreshState.busy,enabled:web != nil && i.canRefresh)
     }
     @objc func previousSibling(){moveSibling(-1)}
     @objc func nextSibling(){moveSibling(1)}
+    @objc func refreshScreen() {
+        guard let i=active,let view=web,let requestToken=i.consumeRefreshGrant() else{return}
+        let transition=i.transition
+        // Disable immediately; only the SDK can publish the busy state or grant another click.
+        updateBackControl()
+        view.callAsyncJavaScript("return window.commandCenterHost.refresh(entry,transition,requestToken)",arguments:["entry":transition.entry,"transition":transition.token,"requestToken":requestToken],in:nil,in:.page) { [weak self,weak i,weak view] result in
+            guard let self=self,let i=i,let view=view,self.displays(i,in:view,at:transition),
+                  i.allowsMutation,i.latestRefreshRequestToken==requestToken else{return}
+            switch result {
+            case .success(let value) where (value as? Bool)==true: break
+            case .success: self.refuse("Refresh is no longer available for this screen.")
+            case .failure(let error): self.refuse("Refresh: \(self.reason(error))")
+            }
+        }
+    }
     func moveSibling(_ direction:Int){
         guard let i=active,i.allowsMutation,(direction == -1 && i.siblingIndex>1)||(direction == 1 && i.siblingIndex<i.siblingCount) else{return}
         web?.evaluateJavaScript("window.commandCenterHost.step(\(direction))",completionHandler:nil)
@@ -689,6 +710,20 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
             guard message["transitionToken"] as? String==i.transitionToken,i.phase != .error,
                   let context=message["context"] as? String,context.utf8.count<=960,context.unicodeScalars.count<=240 else{return}
             i.setEntryContext(context);updateBackControl()
+        case "refreshState":
+            guard message["transitionToken"] as? String==i.transitionToken,i.phase != .error,
+                  let available=message["available"] as? NSNumber,CFGetTypeID(available)==CFBooleanGetTypeID(),
+                  let busy=message["busy"] as? NSNumber,CFGetTypeID(busy)==CFBooleanGetTypeID(),
+                  let rawToken=message["requestToken"] else{return}
+            let requestToken:Int?
+            if rawToken is NSNull {requestToken=nil}
+            else {
+                guard available.boolValue,!busy.boolValue,let number=rawToken as? NSNumber,
+                      CFGetTypeID(number) != CFBooleanGetTypeID(),
+                      let token=Int(exactly:number.doubleValue),(1...9_007_199_254_740_991).contains(token) else{return}
+                requestToken=token
+            }
+            i.setRefreshState(ScreenRefreshState(available:available.boolValue,busy:busy.boolValue,requestToken:requestToken));updateBackControl()
         case "siblings":
             guard let index=message["index"] as? Int,let count=message["count"] as? Int,
                   (count==0 && index==0)||(1...200).contains(count) && (1...count).contains(index) else{return}

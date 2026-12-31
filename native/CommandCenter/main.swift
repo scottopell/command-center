@@ -32,6 +32,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let view = NSMenu(title: "View")
         let back = view.addItem(withTitle:"Back",action:#selector(Shell.backShortcut),keyEquivalent:"[")
         back.target=commandCenter
+        let refresh=view.addItem(withTitle:"Refresh Screen",action:#selector(Shell.refreshScreen),keyEquivalent:"r")
+        refresh.target=commandCenter
         // Keyboard equivalents live in the document so editable controls keep their keys.
         for (title,action,hint) in [("Previous Item",#selector(Shell.previousSibling),"⌘⌥↑"),("Next Item",#selector(Shell.nextSibling),"⌘⌥↓")] {
             let item=view.addItem(withTitle:title,action:action,keyEquivalent:"");item.target=commandCenter;item.toolTip=hint

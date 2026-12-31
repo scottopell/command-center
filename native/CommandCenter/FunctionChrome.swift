@@ -1,5 +1,9 @@
 import AppKit
 
+private final class RefreshButton:NSButton {
+    override var acceptsFirstResponder:Bool {false}
+}
+
 // REQ-SH-018, REQ-NV-012: host-owned identity and navigation, outside document scrolling.
 final class FunctionChrome: NSView {
     let back=NSButton(title:"",target:nil,action:nil)
@@ -9,6 +13,7 @@ final class FunctionChrome: NSView {
     let previous=NSButton(title:"‹ Previous",target:nil,action:nil)
     let next=NSButton(title:"Next ›",target:nil,action:nil)
     let position=NSTextField(labelWithString:"")
+    let refresh:NSButton=RefreshButton(title:"Refresh",target:nil,action:nil)
     private let browsing=NSStackView()
 
     override init(frame:NSRect) {
@@ -26,7 +31,7 @@ final class FunctionChrome: NSView {
         context.setContentHuggingPriority(.defaultLow,for:.horizontal)
         browsing.setContentHuggingPriority(.required,for:.horizontal);browsing.setContentCompressionResistancePriority(.required,for:.horizontal)
         browsing.orientation = .horizontal;browsing.alignment = .centerY;browsing.spacing=8
-        for button in [back,previous,next] {button.bezelStyle = .rounded;button.controlSize = .small;button.font = .monospacedSystemFont(ofSize:12,weight:.regular);button.refusesFirstResponder=true;button.setContentCompressionResistancePriority(.required,for:.horizontal)}
+        for button in [back,previous,next,refresh] {button.bezelStyle = .rounded;button.controlSize = .small;button.font = .monospacedSystemFont(ofSize:12,weight:.regular);button.refusesFirstResponder=true;button.setContentCompressionResistancePriority(.required,for:.horizontal)}
         back.image=NSImage(systemSymbolName:"chevron.left",accessibilityDescription:"Back")?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize:11,weight:.medium))
         back.imagePosition = .imageOnly;back.imageScaling = .scaleNone;back.isBordered=false
         back.setAccessibilityLabel("Back");back.toolTip="Back · ⌘["
@@ -34,11 +39,17 @@ final class FunctionChrome: NSView {
         position.font = .monospacedSystemFont(ofSize:11,weight:.regular);position.textColor = .secondaryLabelColor
         position.setContentCompressionResistancePriority(.required,for:.horizontal)
         [previous,position,next].forEach{browsing.addArrangedSubview($0)}
-        let row=NSStackView(views:[back,mnemonic,title,context,browsing]);row.orientation = .horizontal;row.alignment = .centerY;row.distribution = .fill;row.spacing=14;row.detachesHiddenViews=true
+        let row=NSStackView(views:[back,mnemonic,title,context,browsing,refresh]);row.orientation = .horizontal;row.alignment = .centerY;row.distribution = .fill;row.spacing=14;row.detachesHiddenViews=true
         row.translatesAutoresizingMaskIntoConstraints=false;addSubview(row)
         NSLayoutConstraint.activate([back.widthAnchor.constraint(equalToConstant:28),back.heightAnchor.constraint(equalToConstant:26),row.leadingAnchor.constraint(equalTo:leadingAnchor,constant:14),row.trailingAnchor.constraint(equalTo:trailingAnchor,constant:-14),row.centerYAnchor.constraint(equalTo:centerYAnchor),title.widthAnchor.constraint(lessThanOrEqualToConstant:300)])
+        refresh.toolTip="Refresh Screen · ⌘R"
+        updateRefresh()
     }
     required init?(coder:NSCoder){fatalError("Use init(frame:)")}
+    func updateRefresh(available:Bool=false,busy:Bool=false,enabled:Bool=false) {
+        refresh.isHidden = !available;refresh.isEnabled=enabled
+        refresh.title=busy ? "Refreshing…" : "Refresh"
+    }
     func update(mnemonic:String,title:String,context:String,index:Int,count:Int,previousEnabled:Bool,nextEnabled:Bool) {
         self.mnemonic.stringValue=mnemonic;self.title.stringValue=title;self.title.toolTip=title
         self.context.stringValue=context;self.context.toolTip=context
