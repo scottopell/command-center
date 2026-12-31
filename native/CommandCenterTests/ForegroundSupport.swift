@@ -7,14 +7,25 @@ let activeEntryViewportScript="Array.from(document.querySelectorAll('.entry-view
 
 // Rendering conformance must use real foreground frames, never a test-only readiness fallback.
 @MainActor func requireForegroundWebKit(_ window:NSWindow) throws {
-    NSApp.activate(ignoringOtherApps:true);window.makeKeyAndOrderFront(nil)
     #if RETAINED_NAVIGATION_PROBE
-    let deadline=ProcessInfo.processInfo.systemUptime+3
-    while !foregroundWebKitIsVisible(window),ProcessInfo.processInfo.systemUptime<deadline {
-        RunLoop.current.run(until:Date().addingTimeInterval(0.01))
+    NSApp.activate();window.makeKeyAndOrderFront(nil)
+    let start=ProcessInfo.processInfo.systemUptime
+    var prompted=false
+    while !foregroundWebKitIsVisible(window),ProcessInfo.processInfo.systemUptime<start+20 {
+        if !prompted,ProcessInfo.processInfo.systemUptime>=start+1 {
+            prompted=true
+            NavigationTests.probeProgress?("Waiting for focus: click the CommandCenter Navigation Probe title bar once, then hands off.")
+        }
+        // XCTest is inside AppKit's main loop. Dispatch events explicitly so the
+        // requested title-bar click can make the window key during this wait.
+        if let event=NSApp.nextEvent(matching:.any,until:Date().addingTimeInterval(0.05),inMode:.default,dequeue:true),
+           event.type != .keyDown,event.type != .keyUp {
+            NSApp.sendEvent(event)
+        }
     }
     try checkProbeForeground(window)
     #else
+    NSApp.activate(ignoringOtherApps:true);window.makeKeyAndOrderFront(nil)
     let deadline=Date().addingTimeInterval(1)
     while !(NSApp.isActive && window.occlusionState.contains(.visible)),Date()<deadline {
         RunLoop.current.run(until:Date().addingTimeInterval(0.01))
@@ -33,7 +44,7 @@ let activeEntryViewportScript="Array.from(document.querySelectorAll('.entry-view
 @MainActor func checkProbeForeground(_ window:NSWindow) throws {
     guard foregroundWebKitIsVisible(window) else {
         throw NSError(domain:"RetainedNavigationProbe",code:1,userInfo:[NSLocalizedDescriptionKey:
-            "Probe requires an unlocked desktop with its test window key and visible (active=\(NSApp.isActive), key=\(window.isKeyWindow), visible=\(window.isVisible), unoccluded=\(window.occlusionState.contains(.visible)))."])
+            "Desktop focus is blocked or was lost (active=\(NSApp.isActive), key=\(window.isKeyWindow), visible=\(window.isVisible), unoccluded=\(window.occlusionState.contains(.visible))). Run from Terminal on an unlocked desktop; if prompted, click the probe window’s title bar once, then leave it in front."])
     }
 }
 #endif

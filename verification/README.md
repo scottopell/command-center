@@ -46,9 +46,11 @@ From the retained-navigation checkout on an unlocked Mac with Node, existing `no
 node scripts/test-retained-navigation-native.mjs
 ```
 
-Leave the test window in front; don't type into it. It will briefly take focus. The fail-fast limit is about 9 minutes: 150 seconds to build, 90 seconds per case, then cleanup. The script prints the path to `evidence.txt`; success requires four named passes, not skips.
+Watch Terminal for `Ready:`. If it prompts for focus, click the **CommandCenter Navigation Probe** title bar once. Otherwise leave the probe in front and don't type or paste into it. `Ready:` means the window is active, key and visible, not that the case passed. `Blocked` means a desktop or setup requirement wasn't met; a failed assertion is reported separately. Success requires all four named passes in `evidence.txt`, one execution each with no skips or failures.
 
-The script links a scratch XCTest bundle with no app host and starts it directly. It does not build, launch or register the CommandCenter app. Scratch HOME, config, catalog and resources, a rejecting backend, and nonpersistent WebKit keep the probe away from the installed service and data. Only `evidence.txt` and per-case test logs survive cleanup. `--prepare-only` links the plugin, checks test selection, and runs the same scratch setup guard in a windowless process. It checks both macOS temp-path spellings, refuses wrong roots and symlinks, and proves that the synthetic catalog and SDK load from scratch. It does not start XCTest.
+The script gives build and preflight three minutes, Launch Services 30 seconds to respond, and the four fail-fast cases seven minutes total, plus cleanup. It launches one disposable AppKit app, not the installed CommandCenter or its production entry point. The app opens a fresh window for each case. Scratch home, catalog, SDK and case data, a rejecting backend and nonpersistent WebKit keep CommandCenter data separate. This is not a macOS sandbox.
+
+`--prepare-only` checks the app and launcher, discovers the four XCTest methods, runs synthetic XCTest pass/failure/skip checks, and verifies scratch paths and the SDK pin. It makes no Launch Services call and opens no window. Keep `evidence.txt`, `attended.log` and `attended-result.json` for the attended result. If launch or termination cannot be confirmed, the script also leaves scratch in place and prints its path.
 
 | Runs in order | What a pass proves |
 | --- | --- |

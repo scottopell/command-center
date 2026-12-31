@@ -25,16 +25,22 @@ final class NavigationFixtureBackend:Backend {
     var shell:Shell!
     var fixture:NavigationFixtureBackend!
     var context=""
+    #if RETAINED_NAVIGATION_PROBE
+    static var probeCase:String? { didSet { probeIssue=nil } }
+    static var probeIssue:String?
+    static var probeProgress:((String)->Void)?
+    #endif
     override func setUpWithError() throws {
         #if RETAINED_NAVIGATION_PROBE
-        // XCTest is hostless: do not run production main or install its delegate/menu.
-        let setup=try RetainedNavigationProbeSetup()
-        guard CommandLine.arguments.first.map({URL(fileURLWithPath:$0).lastPathComponent})=="xctest" else {
-            throw NSError(domain:"RetainedNavigationProbe",code:3,userInfo:[NSLocalizedDescriptionKey:"Expected the standalone XCTest runner, not an app host."])
+        var environment=ProcessInfo.processInfo.environment
+        guard let name=Self.probeCase, let base=environment["COMMAND_CENTER_DATA_DIR"] else {
+            throw NSError(domain:"RetainedNavigationProbe",code:3,userInfo:[NSLocalizedDescriptionKey:"Expected an isolated probe case selected by the disposable app."])
         }
+        let scratch=URL(fileURLWithPath:base).deletingLastPathComponent().deletingLastPathComponent()
+        environment["COMMAND_CENTER_DATA_DIR"]=scratch.appendingPathComponent(name).appendingPathComponent("data").path
+        let setup=try RetainedNavigationProbeSetup(environment:environment)
         let directory=try setup.makeFixtureDirectory()
         let resources=setup.resources
-        _=Self.probeApplication
         #else
         let directory=FileManager.default.temporaryDirectory.appendingPathComponent("cc-navigation-"+UUID().uuidString,isDirectory:true)
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
@@ -50,7 +56,14 @@ final class NavigationFixtureBackend:Backend {
         })
         let defaults=try XCTUnwrap(UserDefaults(suiteName:"local.commandcenter.navigation."+UUID().uuidString))
         shell=Shell(resources:resources,backend:fixture,clipboardWriter:rejectClipboard,externalOpener:rejectExternal,cookieReader:reader,defaults:defaults)
+        #if RETAINED_NAVIGATION_PROBE
+        shell.window.title="CommandCenter Navigation Probe"
+        do { try requireForegroundWebKit(shell.window) }
+        catch { throw Self.focusSkip(error) }
+        Self.probeProgress?("Ready: \(Self.probeCase ?? "navigation"). Leave the probe in front and hands off.")
+        #else
         try requireForegroundWebKit(shell.window)
+        #endif
     }
     override func tearDownWithError() throws {
         guard shell != nil else{return}
@@ -58,7 +71,13 @@ final class NavigationFixtureBackend:Backend {
             shell.cancel();shell.collector.flush();shell.window.orderOut(nil);shell=nil
             try? SDKRuntimeCache.queue.sync{try FileManager.default.removeItem(at:fixture.directory)}
         }
-        try requireProbeForeground()
+        #if RETAINED_NAVIGATION_PROBE
+        // Record loss at the end without masking any assertion already recorded.
+        if Self.probeIssue == nil {
+            do {try checkProbeForeground(shell.window)}
+            catch {Self.probeIssue=error.localizedDescription}
+        }
+        #endif
     }
     private static func rejectSideEffect(_ kind:String)->Bool {
         #if RETAINED_NAVIGATION_PROBE
@@ -67,17 +86,16 @@ final class NavigationFixtureBackend:Backend {
         return false
     }
     #if RETAINED_NAVIGATION_PROBE
-    private static let probeApplication:NSApplication = {
-        let app=NSApplication.shared
-        app.setActivationPolicy(.regular)
-        app.finishLaunching()
-        return app
-    }()
+    private static func focusSkip(_ error:Error)->XCTSkip {
+        probeIssue=error.localizedDescription
+        return XCTSkip(error.localizedDescription)
+    }
     #endif
 
     private func requireProbeForeground() throws {
         #if RETAINED_NAVIGATION_PROBE
-        try checkProbeForeground(shell.window)
+        do {try checkProbeForeground(shell.window)}
+        catch {throw Self.focusSkip(error)}
         #endif
     }
 

@@ -179,6 +179,10 @@ import Foundation
             expect(effect([changedRoot, leaf]) == .cancel, "cannot restart removed or incompatible original provider")
         }
         expect(effect([leaf]) == .cancel && effect(pinned, epoch: 2) == .cancel, "missing root and incompatible catalog cancel")
+        let threeDocuments = journey + [Invocation("OTHER", "", commands: pinned)]
+        let middleRemoved = FunctionCatalog(commands: [root, other], localSourceOrigins: [], apiEpoch: 1)
+        expect(InstallationLifecycle.journeyEffect(for: threeDocuments, catalog: middleRemoved, supportedEpoch: 1) == .relaunch("ROOT"),
+               "removing a covered middle provider restarts the root even when both endpoints are unchanged")
         expect(journey[0].contracts["ROOT"]?.revision == "original" && journey[0].tail == "discard this tail", "reconciliation does not rewrite old launch contracts")
     }
 

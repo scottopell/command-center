@@ -1,4 +1,4 @@
-// Run from an unlocked macOS desktop. --prepare-only also runs the windowless scratch preflight, never XCTest.
+// Run from an unlocked macOS desktop. --prepare-only runs only windowless setup and XCTest plumbing checks.
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {appendFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, symlinkSync, unlinkSync, writeFileSync} from 'node:fs';
@@ -18,7 +18,7 @@ const methods=[
   'testRegisteredFunctionReconcilesSyntheticProvider',
   'testBrowserPanelFocusWithRetainedNavigation',
 ];
-const bundleName='RetainedNavigationProbeTests';
+const bundleName='RetainedNavigationProbe';
 const output=mkdtempSync('/private/tmp/cc-retained-navigation-');
 const evidence=path.join(output,'evidence.txt');
 const scratch=path.join(output,'scratch');
@@ -26,7 +26,7 @@ const resources=path.join(scratch,'Resources');
 mkdirSync(resources,{recursive:true});
 const save=text=>appendFileSync(evidence,`${text}\n`);
 console.log(`Evidence: ${evidence}`);
-save(`${prepareOnly?'prepare only (no tests)':'foreground native probe'} — ${new Date().toISOString()}`);
+save(`${prepareOnly?'prepare only (no attended tests)':'foreground native probe'} — ${new Date().toISOString()}`);
 
 function environment(name) {
   const sandbox=path.join(scratch,name);
@@ -38,12 +38,12 @@ function environment(name) {
     COMMAND_CENTER_DATA_DIR:data,CC_RETAINED_NAVIGATION_RESOURCES:resources};
 }
 
-let activeStop, interrupted;
+let activeStop, interrupted, preserveScratch=false;
 for (const signal of ['SIGINT','SIGTERM','SIGHUP']) process.on(signal,()=>{
   interrupted??=signal;
   activeStop?.(`interrupted by ${signal}`);
 });
-const compileDeadline=performance.now()+150_000;
+const compileDeadline=performance.now()+180_000;
 const remainingCompile=()=>Math.max(0,compileDeadline-performance.now());
 
 function run(label,command,argv,{env,ms,cwd=scratch,cleanup=false,log,expectedExit=0}) {
@@ -97,19 +97,57 @@ function run(label,command,argv,{env,ms,cwd=scratch,cleanup=false,log,expectedEx
   });
 }
 
-function receipt(text,method) {
-  const lines=text.split(/\r?\n/);
-  const cases=lines.filter(line=>line.startsWith('Test Case ') && / (?:started|passed|failed|skipped)\b/.test(line));
-  const prefix=`Test Case '-[${bundleName}.NavigationTests ${method}]'`;
-  const unqualified=`Test Case '-[NavigationTests ${method}]'`;
-  const reports=lines.filter(line=>/^\s*Executed \d+ tests?,/.test(line));
-  const valid=cases.length===2 && [prefix,unqualified].some(name=>cases[0]===`${name} started.` &&
-    cases[1].startsWith(`${name} passed (`) && / passed \(\d+(?:\.\d+)? seconds\)\.$/.test(cases[1]));
-  if (!valid || !reports.length || reports.some(line=>!/^\s*Executed 1 test, with 0 failures \(0 unexpected\)/.test(line)) ||
-      lines.some(line=>/\btest skipped\b|\bskipped:/i.test(line))) {
-    throw new Error(`Invalid XCTest receipt for NavigationTests/${method} (expected exactly one started and passed case)\n${text.trim().slice(-6000)}`);
+async function runAttended(launcher,app,env) {
+  if (interrupted) throw new Error(`interrupted by ${interrupted}`);
+  const log=path.join(output,'attended.log');
+  const status=path.join(output,'attended-result.json');
+  console.log('Opening the disposable navigation probe. Watch this Terminal for Ready, then leave the probe window in front.');
+  preserveScratch=true; // Launch Services owns the app, not Node's child process group.
+  const child=spawn(launcher,[app,output],{cwd:scratch,env,detached:true,stdio:['ignore','inherit','inherit']});
+  let cursor=0;
+  const progress=()=>{
+    try {
+      const data=readFileSync(log);
+      const end=data.lastIndexOf(10)+1;
+      if (end>cursor) {process.stdout.write(data.subarray(cursor,end));cursor=end;}
+    } catch (error) {if (error.code!=='ENOENT') console.error(`Cannot read probe progress: ${error.message}`);}
+  };
+  const poll=setInterval(progress,150);
+  const revoke=()=>{
+    try {unlinkSync(path.join(scratch,'launch-approval'));}
+    catch (error) {if (error.code!=='ENOENT') console.error(`Could not revoke launch approval: ${error.message}`);}
+  };
+  let forced;
+  const stop=()=>{
+    revoke();
+    child.kill('SIGTERM');
+    // If the helper itself hangs, keep scratch for any unconfirmed app.
+    forced??=setTimeout(()=>child.kill('SIGKILL'),12_000);
+  };
+  const deadline=setTimeout(stop,8*60_000);
+  activeStop=stop;
+  let exit;
+  try {exit=await new Promise((resolve,reject)=>{
+    child.once('error',error=>{if (!child.pid) preserveScratch=false;reject(error);});
+    child.once('close',(code,signal)=>resolve({code,signal}));
+  });} finally {
+    activeStop=undefined;clearInterval(poll);clearTimeout(deadline);clearTimeout(forced);progress();
+    revoke();
   }
-  return cases[1];
+  if (exit.code===0 || exit.code===2) preserveScratch=false;
+  if (interrupted) throw new Error(`interrupted by ${interrupted}`);
+  let result;
+  try {result=JSON.parse(readFileSync(status,'utf8'));}
+  catch (error) {throw new Error(`No valid attended receipt (launcher: ${exit.signal??exit.code}). See ${evidence} and ${log}.`,{cause:error});}
+  if (result.status==='blocked') {
+    const error=new Error(`Attended run blocked, not qualified: ${result.message??'desktop or fixture unavailable'}`);
+    error.blocked=true;throw error;
+  }
+  if (exit.code!==0 || result.status!=='passed' || !Array.isArray(result.cases) || result.cases.length!==methods.length || !methods.every((method,index)=>{
+    const row=result.cases[index];
+    return row?.method===method && row.passed===true && row.executionCount===1 && row.skipCount===0 && row.failureCount===0;
+  })) throw new Error(`Attended run did not qualify: ${result.message??'expected four completed passes with no failures or skips'}. See ${log}.`);
+  for (const method of methods) save(`PASS NavigationTests/${method} (1 executed; 0 skipped; 0 failed)`);
 }
 
 const buildEnv=environment('build');
@@ -118,16 +156,9 @@ try {
   const developer=(await buildStep('find Xcode','/usr/bin/xcode-select',['-p'])).trim();
   const platform=path.join(developer,'Platforms/MacOSX.platform/Developer');
   const swift=path.join(developer,'Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc');
-  const xctest=path.join(platform,'Library/Xcode/Agents/xctest');
   const sdk=path.join(platform,'SDKs/MacOSX.sdk');
-  buildEnv.DEVELOPER_DIR=developer;
-  // Cross-check the installed platform executable's static usage. Do not execute it here.
-  const usage=await buildStep('inspect XCTest selection interface','/usr/bin/strings',[xctest]);
-  if (!usage.includes('xctest [-XCTest <TestClassOne/testMethodA>(,...)] <path to test bundle>')) {
-    throw new Error(`Unrecognized hostless selection interface: ${xctest}`);
-  }
-  save(`Runner: ${xctest}`);
-  for (const method of methods) save(`Selection: -XCTest NavigationTests/${method} ${bundleName}.xctest`);
+  save('Runner: regular, disposable AppKit app launched by NSWorkspace; no production main or installed app.');
+  for (const method of methods) save(`Selection: NavigationTests/${method}`);
 
   const workspace=path.join(scratch,'runtime-build');
   const runtime=path.join(resources,'toolchain/runtime');
@@ -159,8 +190,8 @@ try {
   const target=`${process.arch==='arm64'?'arm64':'x86_64'}-apple-macos14.0`;
   const flags=['-sdk',sdk,'-target',target,'-swift-version','5','-module-cache-path',path.join(scratch,'ModuleCache'),
     '-D','RETAINED_NAVIGATION_PROBE'];
-  const plugin=path.join(scratch,`${bundleName}.xctest`);
-  const executables=path.join(plugin,'Contents/MacOS');
+  const app=path.join(scratch,`${bundleName}.app`);
+  const executables=path.join(app,'Contents/MacOS');
   mkdirSync(executables,{recursive:true});
   const dylib=path.join(executables,'libCommandCenter.dylib');
   const binary=path.join(executables,bundleName);
@@ -168,26 +199,32 @@ try {
     '-module-name','CommandCenter','-emit-module','-emit-module-path',path.join(scratch,'CommandCenter.swiftmodule'),
     '-Xlinker','-install_name','-Xlinker','@loader_path/libCommandCenter.dylib','-o',dylib,...sources]);
   const frameworkPaths=['Library/Frameworks','Library/PrivateFrameworks','usr/lib'].map(where=>path.join(platform,where));
-  await buildStep('link hostless XCTest plugin',swift,[...flags,'-emit-library','-module-name',bundleName,
-    '-Xlinker','-bundle','-I',scratch,'-L',executables,'-lCommandCenter','-F',frameworkPaths[0],'-F',frameworkPaths[1],
+  const appDriver=path.join(root,'scripts/retained-navigation-probe-app.swift');
+  const launcher=path.join(scratch,'retained-navigation-probe-launch');
+  await buildStep('link Launch Services helper',swift,[...flags,'-parse-as-library','-o',launcher,
+    path.join(root,'scripts/retained-navigation-probe-launch.swift')]);
+  await buildStep('link disposable AppKit probe',swift,[...flags,'-parse-as-library','-module-name',bundleName,'-I',scratch,'-L',executables,'-lCommandCenter','-F',frameworkPaths[0],'-F',frameworkPaths[1],
     '-I',frameworkPaths[2],'-L',frameworkPaths[2],'-framework','XCTest',
-    ...frameworkPaths.flatMap(where=>['-Xlinker','-rpath','-Xlinker',where]),'-o',binary,...tests]);
-  writeFileSync(path.join(plugin,'Contents/Info.plist'),`<?xml version="1.0" encoding="UTF-8"?>
+    ...frameworkPaths.flatMap(where=>['-Xlinker','-rpath','-Xlinker',where]),'-o',binary,...tests,appDriver]);
+  writeFileSync(path.join(app,'Contents/Info.plist'),`<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>${bundleName}</string>
 <key>CFBundleIdentifier</key><string>local.commandcenter.retained-navigation-probe</string>
-<key>CFBundlePackageType</key><string>BNDL</string>
+<key>CFBundleName</key><string>CommandCenter Navigation Probe</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>LSUIElement</key><true/>
+<key>NSPrincipalClass</key><string>NSApplication</string>
 <key>CFBundleVersion</key><string>1</string>
 </dict></plist>
 `);
-  await buildStep('validate plugin plist','/usr/bin/plutil',['-lint',path.join(plugin,'Contents/Info.plist')]);
-  const header=await buildStep('inspect plugin Mach-O','/usr/bin/otool',['-hv',binary]);
-  const links=await buildStep('inspect plugin dependencies','/usr/bin/otool',['-L',binary]);
-  if (!/\bBUNDLE\b/.test(header) || !links.includes('@loader_path/libCommandCenter.dylib') || !links.includes('XCTest.framework')) {
-    throw new Error(`Unexpected XCTest link\n${header}\n${links}`);
+  await buildStep('validate probe app plist','/usr/bin/plutil',['-lint',path.join(app,'Contents/Info.plist')]);
+  const header=await buildStep('inspect probe executable Mach-O','/usr/bin/otool',['-hv',binary]);
+  const links=await buildStep('inspect probe executable dependencies','/usr/bin/otool',['-L',binary]);
+  if (!/\bEXECUTE\b/.test(header) || !links.includes('@loader_path/libCommandCenter.dylib') || !links.includes('XCTest.framework')) {
+    throw new Error(`Unexpected probe executable link\n${header}\n${links}`);
   }
   const digest=file=>createHash('sha256').update(readFileSync(file)).digest('hex');
-  save(`Linked ${target} hostless plugin: SHA-256 ${digest(binary)}`);
+  save(`Linked ${target} probe executable: SHA-256 ${digest(binary)}`);
   save(`Linked CommandCenter dylib: SHA-256 ${digest(dylib)}`);
   const selectors=await buildStep('inspect linked test selectors','/usr/bin/otool',['-ov',binary]);
   for (const method of methods) {
@@ -196,7 +233,7 @@ try {
       throw new Error(`Missing linked Objective-C test selector NavigationTests/${method}`);
     }
   }
-  save(`All ${methods.length} selected methods are present in the linked plugin.`);
+  save(`All ${methods.length} selected methods are present in the linked probe.`);
   const preflight=path.join(executables,'retained-navigation-preflight');
   await buildStep('link windowless setup preflight',swift,[...flags,'-parse-as-library','-I',scratch,'-L',executables,
     '-lCommandCenter','-o',preflight,path.join(root,'scripts/retained-navigation-native-preflight.swift')]);
@@ -211,8 +248,18 @@ try {
     if (!text.startsWith(prefix)) throw new Error(`${label}: unexpected preflight output\n${text}`);
     save(`${label}: ${text}`);
   }
+  const hostEnv=environment('probe-host');
+  const launcherCheck=await run('check launcher inputs',launcher,[app,output,'--check'],{env:hostEnv,ms:remainingCompile()});
+  if (!launcherCheck.includes('PASS launcher bundle and environment checks')) throw new Error(`Unexpected launcher check output\n${launcherCheck}`);
+  save(launcherCheck.trim());
+  await checkSetup('probe host',hostEnv);
   const testEnvs=methods.map(method=>environment(method));
   for (const [i,env] of testEnvs.entries()) await checkSetup(methods[i],env);
+  // Discover the real tests, but run only artificial cases, before NSApplication.shared.
+  const plumbing=await run('run windowless XCTest receipt self-test',binary,['--self-test'],{env:hostEnv,ms:remainingCompile()});
+  const selfTestResult=plumbing.split('\n').find(line=>line.startsWith('PASS windowless probe self-test'));
+  if (!selfTestResult) throw new Error(`Unexpected windowless self-test output\n${plumbing}`);
+  save(selfTestResult);
   const preflightEnv=environment('preflight-controls');
   for (const base of ['/private/tmp','/tmp']) for (const slash of ['','/']) {
     const spelling=value=>value.replace(/^\/private\/tmp/,base)+slash;
@@ -273,23 +320,23 @@ try {
   try {await checkSetup('missing browser chunk',preflightEnv,'Invalid SDK asset:');}
   finally {renameSync(`${chunkFile}-saved`,chunkFile);}
   await refusingLink(chunkFile,'file',preflightEnv,'Invalid SDK asset:');
-  if (prepareOnly) save('Prepared; no XCTest process executed.');
-  else for (const [i,method] of methods.entries()) {
-    console.log(`Running NavigationTests/${method}`);
-    const text=await run(method,xctest,['-XCTest',`NavigationTests/${method}`,plugin],{
-      env:testEnvs[i],ms:90_000,log:path.join(output,`${method}.log`),
-    });
-    save(receipt(text,method));
-  }
+  if (prepareOnly) save('Prepared; no attended XCTest or AppKit launch.');
+  else await runAttended(launcher,app,hostEnv);
 } catch (error) {
   save(error.message);
   console.error(error.message);
-  process.exitCode=1;
+  process.exitCode=error.blocked?2:1;
 } finally {
   // Run cleanup outside the build/test budget; remove only this run's scratch tree, not its evidence.
   try {
-    await run('scratch cleanup','/bin/rm',['-rf',scratch],{cwd:output,env:{PATH:'/usr/bin:/bin'},ms:10_000,cleanup:true});
-    save('Scratch removed.');
+    if (preserveScratch) {
+      const warning=`Launch or termination not confirmed. Scratch retained at ${scratch}; do not delete it while CommandCenter Navigation Probe may still be running.`;
+      save(warning);console.error(warning);
+    }
+    else {
+      await run('scratch cleanup','/bin/rm',['-rf',scratch],{cwd:output,env:{PATH:'/usr/bin:/bin'},ms:10_000,cleanup:true});
+      save('Scratch removed.');
+    }
   } catch (error) {
     save(error.message);
     console.error(error.message);
@@ -297,4 +344,4 @@ try {
   }
   if (interrupted) process.exitCode=1;
 }
-if (!process.exitCode) console.log(prepareOnly?'Prepared and verified scratch setup; XCTest was not run.':`All ${methods.length} selected native tests passed.`);
+if (!process.exitCode) console.log(prepareOnly?'Prepared and verified scratch setup and windowless self-test; no attended cases ran.':`All ${methods.length} selected native tests passed.`);
