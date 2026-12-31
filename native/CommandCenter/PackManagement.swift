@@ -17,6 +17,7 @@ struct PackPresentation {
     let candidate: String?
     let error: String?
     let relaunch: Bool
+    let clearsHistory: Bool
     let incompatible:String?
     var title: String { source.isEmpty ? id : URL(fileURLWithPath: source).lastPathComponent }
     var preparing: Bool { !removed && (state == "building" || state == "changed") }
@@ -35,6 +36,7 @@ struct PackPresentation {
         if let reason=incompatible,!ready {return reason}
         if preparing { return installed ? "Preparing your saved edits. The installed version is still available." : "Preparing functions from this folder. You can enable them when ready." }
         if failed { return installed ? "The installed version is still available. View the error, fix the source, then retry." : "This pack could not be prepared. View the error, fix the source, then retry." }
+        if ready && clearsHistory { return "Applying clears navigation history and restarts the original function without its draft or arguments, if still available." }
         if ready { return relaunch ? "Applying restarts the open function without its draft, history or arguments." : installed ? "Your update is ready. Apply it to use the new version." : "Enable this pack to make its functions available in CommandCenter." }
         return installed ? "Saved edits are prepared automatically. You choose when to apply updates." : "Check this folder to prepare its functions."
     }
@@ -42,14 +44,15 @@ struct PackPresentation {
         if removed { return "Add Again" }
         if incompatible != nil && !preparing && !ready {return "Rebuild"}
         if failed { return "Retry" }
-        if ready { return installed ? (relaunch ? "Apply & Relaunch" : "Apply Update") : "Enable Functions" }
+        if ready { return installed ? (clearsHistory ? "Apply & Clear History" : relaunch ? "Apply & Relaunch" : "Apply Update") : "Enable Functions" }
         return nil
     }
     var primaryAction: String? { removed ? "add" : incompatible != nil && !preparing && !ready ? "build" : failed ? "build" : ready ? "apply" : nil }
     var color: NSColor { removed ? .secondaryLabelColor : failed || incompatible != nil ? .systemRed : preparing || ready ? NSColor(calibratedRed:1,green:0.61,blue:0.16,alpha:1) : installed ? .systemGreen : .secondaryLabelColor }
-    init?(_ pack: [String:Any], relaunch: Bool = false) {
+    init?(_ pack: [String:Any], relaunch: Bool = false, clearsHistory: Bool = false) {
         guard let id = pack["id"] as? String else { return nil }
         self.id=id;source=pack["source"] as? String ?? "";state=pack["status"] as? String ?? "unknown"
+        self.clearsHistory=clearsHistory
         removed=pack["removed"] as? Bool == true;installed=pack["active"] as? String != nil && !removed
         candidate=pack["candidate"] as? String;error=pack["error"] as? String;self.relaunch=relaunch;incompatible=pack["incompatible"] as? String
     }
@@ -74,6 +77,12 @@ final class PackManagement: NSObject {
     private var snapshot: Data?
     private var displayedCount: Int?
     private var refreshFailed=false
+    private var navigationResetNotice:String?
+
+    func showNavigationReset(_ notice:String) {
+        navigationResetNotice=notice
+        showFeedback(notice)
+    }
 
     init(shell:Shell) {
         self.shell=shell;super.init()
@@ -162,8 +171,9 @@ final class PackManagement: NSObject {
             rows.addArrangedSubview(empty);empty.widthAnchor.constraint(equalTo:rows.widthAnchor).isActive=true
         }
         for pack in packs {
-            let affected=shell?.active.flatMap{active in shell?.catalog.commands.first{$0.mnemonic==active.mnemonic}?.packId} == pack["id"] as? String
-            guard let model=PackPresentation(pack,relaunch:affected) else{continue}
+            guard let id=pack["id"] as? String else{continue}
+            let affected=shell?.journeyUsesPack(id) == true
+            guard let model=PackPresentation(pack,relaunch:affected,clearsHistory:affected && shell?.hasNavigationHistory == true) else{continue}
             let card=makeCard(model,functions:functionNames(pack));rows.addArrangedSubview(card);card.widthAnchor.constraint(equalTo:rows.widthAnchor).isActive=true
         }
         panel.contentView?.layoutSubtreeIfNeeded();scroll.contentView.scroll(to:position);scroll.reflectScrolledClipView(scroll.contentView)
@@ -214,6 +224,9 @@ final class PackManagement: NSObject {
         if action=="remove" || action=="purge" {
             let alert=NSAlert();alert.messageText=action=="remove" ? "Remove \(pack.title)?" : "Delete saved data for \(pack.title)?"
             alert.informativeText=action=="remove" ? "Its functions will be removed from CommandCenter. Saved data stays on this Mac, and you can add the pack again. An open function from this pack will close." : "This permanently deletes this removed pack’s CommandCenter records. Data owned by external applications is not deleted."
+            if action=="remove",shell?.journeyUsesPack(id) == true,shell?.hasNavigationHistory == true {
+                alert.informativeText="Saved data stays on this Mac. Removing this pack clears navigation history. The original function restarts if still available."
+            }
             alert.addButton(withTitle:action=="remove" ? "Remove Pack" : "Delete Data");alert.addButton(withTitle:"Cancel")
             alert.beginSheetModal(for:panel){[weak self] response in if response == .alertFirstButtonReturn{self?.perform(action,id:id)}};return
         }
@@ -230,12 +243,13 @@ final class PackManagement: NSObject {
     private func showFeedback(_ text:String,error:Bool=false) {feedback.stringValue=text;feedback.textColor=error ? .systemRed : .secondaryLabelColor}
     private func perform(_ action:String,id:String?=nil,source:String?=nil,revision:String?=nil) {
         guard !busy else{return};busy=true;addButton.isEnabled=false;refreshButton.isEnabled=false;redraw()
+        navigationResetNotice=nil
         showFeedback(action=="add" ? "Preparing functions from this folder…" : action=="build" ? "Checking source for changes…" : action=="apply" ? "Applying update…" : action=="remove" ? "Removing pack…" : "Deleting saved data…")
         shell?.managePack(action,id:id,source:source,revision:revision){[weak self] body in
             guard let self=self else{return};self.busy=false;self.addButton.isEnabled=true;self.refreshButton.isEnabled=true;self.redraw()
             if body["ok"] as? Bool == true {
                 let status=(body["result"] as? [String:Any])?["status"] as? String
-                self.showFeedback(action=="apply" ? "Functions are available in CommandCenter." : action=="remove" ? "Pack removed. Saved data was kept." : action=="purge" ? "Saved data deleted." : status=="active" ? "Already up to date." : "Pack prepared. Choose when to enable or apply it above.")
+                self.showFeedback(self.navigationResetNotice ?? (action=="apply" ? "Functions are available in CommandCenter." : action=="remove" ? "Pack removed. Saved data was kept." : action=="purge" ? "Saved data deleted." : status=="active" ? "Already up to date." : "Pack prepared. Choose when to enable or apply it above."))
             } else {self.showFeedback((body["error"] as? [String:Any])?["message"] as? String ?? "Could not complete this action. Try refreshing.",error:true)}
             self.refresh()
         }

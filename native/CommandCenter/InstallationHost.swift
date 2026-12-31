@@ -11,10 +11,24 @@ extension Shell {
         functionToolbar.setActiveFunction(active?.mnemonic)
         if reconcile{reconcileInstallation()}
     }
+    var hasNavigationHistory:Bool {
+        guard let current=active else{return false}
+        return !covered.isEmpty || current.entryDepth>1 || current.navigationHandshake?.kind == .cover
+    }
+    func journeyUsesPack(_ packID:String)->Bool {
+        if let active,active.contracts[active.mnemonic]?.packId == packID{return true}
+        return covered.contains {$0.invocation.contracts[$0.invocation.mnemonic]?.packId == packID}
+    }
+    private func explainNavigationReset(restarted mnemonic:String?=nil) {
+        let message=mnemonic.map{"Functions changed. Navigation history cleared; restarted \($0)."}
+            ?? "Functions changed. Navigation history cleared."
+        showTransientNotice(message,seconds:5)
+        management?.showNavigationReset(message)
+    }
     func reconcileInstallation() {
         let epoch=resources.runtime.manifest.apiEpoch
         guard let current=active else{return}
-        let hasHistory = !covered.isEmpty || current.entryDepth>1 || current.navigationHandshake?.kind == .cover
+        let hasHistory=hasNavigationHistory
         let effect=InstallationLifecycle.journeyEffect(for:covered.map{$0.invocation}+[current],catalog:catalog,supportedEpoch:epoch)
         guard effect != .unchanged else{return}
         let preserveDraft=hasHistory && (commandFocused || !commandShowsLaunch)
@@ -25,10 +39,10 @@ extension Shell {
             retire()
             if !preserveDraft{clearCommandError()}
             launch(Command(mnemonic:mnemonic,tail:""),target:target,submitted:mnemonic,acceptedAt:acceptedAt,ownsInput:ownsInput,replaceCommand:!preserveDraft)
-            if hasHistory{showTransientNotice("Functions changed. Navigation history cleared; restarted \(mnemonic).",seconds:5)}
+            if hasHistory{explainNavigationReset(restarted:mnemonic)}
         } else {
             cancel(preservingCommand:preserveDraft)
-            if hasHistory{showTransientNotice("Functions changed. Navigation history cleared.",seconds:5)}
+            if hasHistory{explainNavigationReset()}
         }
     }
     func beginMeasurement(_ invocation:Invocation,kind:String,started:Double?=nil){
