@@ -145,6 +145,8 @@ THE SYSTEM SHALL leave already admitted backend operations and committed applica
 ### REQ-SH-015: Open sources outside the function document
 
 WHEN the operator explicitly opens a source after the function is interactive, THE SYSTEM SHALL validate the destination and open an allowed web URL outside the function document.
+ON hosts with native source menus, WHEN the operator right-clicks an SDK `Link` in the current interactive function view, THE SYSTEM SHALL offer **Open in browser** and **Copy link** for that exact allowed destination. THE SYSTEM SHALL reject scripted menu requests and recheck the invocation, screen and destination when an action is selected. THE SYSTEM SHALL report invalid destinations and failed opens or copies visibly.
+THE SYSTEM SHALL preserve editing and non-`Link` context menus and keep the default context menu on hosts without native source menus.
 THE SYSTEM SHALL refuse external opening during loading, from retired invocations, and for unsupported schemes or destinations.
 THE SYSTEM SHALL prevent external pages and subframes from replacing trusted function content or gaining its native bridge authority.
 

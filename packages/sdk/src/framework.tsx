@@ -24,7 +24,8 @@ export interface LinkProps extends Omit<React.AnchorHTMLAttributes<HTMLAnchorEle
   onError?:(error:Error)=>void;
   children?:React.ReactNode;
 }
-export function Link({href,external=false,onError,className,children,...rest}:LinkProps) {
+const editing=(node:Node|null)=>{const element=node instanceof Element?node:node?.parentElement;return !!element?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])');};
+export function Link({href,external=false,onError,onContextMenu,className,children,...rest}:LinkProps) {
   const scope=useContext(PresentationContext);
   if(!scope)throw new Error('Browser links require an active entry');
   return <a {...rest} href={href} className={className?`link ${className}`:'link'} onClick={event=>{
@@ -35,6 +36,12 @@ export function Link({href,external=false,onError,className,children,...rest}:Li
       if(onError)onError(error);
       else scope.reportLinkError(error.message);
     });
+  }} onContextMenu={event=>{
+    const native=event.nativeEvent;
+    onContextMenu?.(event);
+    // REQ-SH-015: only a real secondary click (including macOS Control-click).
+    if(native.defaultPrevented||!native.isTrusted||!(native.button===2||(native.button===0&&native.ctrlKey))||editing(native.target as Node))return;
+    if(scope.showSourceMenu(href,native.clientX,native.clientY))event.preventDefault();
   }}>{children??href}</a>;
 }
 export function defineScreens<S extends ScreenRegistry>(screens:S):Readonly<S>{return Object.freeze(screens);}
@@ -73,6 +80,7 @@ interface Host {
 declare global {interface Window {webkit?:{messageHandlers:{commandCenter:{postMessage(message:unknown):void}}};commandCenterHost:Host}}
 type Presentation=EntryPresentation&{
   functions:FunctionNavigation;openExternal:Client['openExternal'];openBrowser:Client['openBrowser'];
+  showSourceMenu:(url:string,x:number,y:number)=>boolean;
   publishContext:(context:string)=>()=>void;
   reportLinkError:(message:string)=>void;onQueryCommit:()=>void;
   navigate:(registry:ScreenRegistry,intent:NavigationIntent,name:string,params:unknown)=>void;
@@ -88,6 +96,7 @@ export function mount<P>(definition:FunctionDefinition<P>,tail:string) {
   const capabilities=new URLSearchParams(location.search);
   const retainedNavigation=capabilities.get('retainedNavigation')==='1';
   const browserLinksAdvertised=capabilities.get('openBrowser')==='1';
+  const nativeSourceMenu=capabilities.get('sourceMenu')==='1';
   const nativeRefresh=definition.refresh==='mounted-reads'&&capabilities.get('screenRefresh')==='1';
   let disposed=false,covered=false,interactive=false,sequence=0,entrySequence=0,transitionSequence=0,revision=0;
   let sourceGesture:object|null=null;
@@ -220,6 +229,11 @@ export function mount<P>(definition:FunctionDefinition<P>,tail:string) {
         send({kind:'pushFunction',entryId:id,transitionToken:current()!.transitionToken,...target});
       }},
       openExternal:openLink('openExternal'),openBrowser:openLink('openBrowser'),
+      showSourceMenu:(url,x,y)=>{
+        if(!nativeSourceMenu||!canAct()||!window.webkit?.messageHandlers.commandCenter)return false;
+        send({kind:'sourceMenu',entryId:id,transitionToken:current()!.transitionToken,url,x,y});
+        return true;
+      },
       reportLinkError:message=>{if(isCurrent())notice(message);},
       onQueryCommit:()=>{
         const entry=current();if(!entry||!isCurrent()||(entry.phase!=='interactive'&&entry.phase!=='prepared'))return;
@@ -401,7 +415,6 @@ export function mount<P>(definition:FunctionDefinition<P>,tail:string) {
     diagnostics(){return {depth:entries.length,activeEntry:current()?.id,entries:entries.map(e=>({id:e.id,screen:e.name,phase:e.phase,visible:visible(e),sequenceCount:e.siblings?.items.length??0,sequenceIndex:e.siblings?e.siblings.index+1:0,ageMs:Math.round(performance.now()-e.createdAt),preparedMs:e.preparedAt===null?null:Math.round(e.preparedAt-e.transitionAt),interactiveMs:e.interactiveAt===null?null:Math.round(e.interactiveAt-e.transitionAt)})),...data.diagnostics(),deliveryWaiters:pending.size};},
     dispose(){if(disposed)return;disposed=true;interactive=false;refreshGrant=undefined;stopRefreshEvents?.();clearGestures();discardPending();for(const entry of entries)retireEntry(entry);entries=[];data.dispose();root.unmount();for(const waiter of pending.values()){waiter.cleanup();waiter.reject(new AppError('retired','Invocation retired'));}pending.clear();},
   };
-  const editing=(node:Node|null)=>{const element=node instanceof Element?node:node?.parentElement;return !!element?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])');};
   // REQ-NV-012: document shortcuts can leave ordinary editable key behavior alone.
   document.addEventListener('keydown',event=>{
     if(!event.metaKey||!event.altKey||event.ctrlKey||event.shiftKey||!['ArrowUp','ArrowDown'].includes(event.key)||editing(event.target as Node))return;
