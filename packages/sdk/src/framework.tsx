@@ -24,7 +24,11 @@ export interface LinkProps extends Omit<React.AnchorHTMLAttributes<HTMLAnchorEle
   onError?:(error:Error)=>void;
   children?:React.ReactNode;
 }
-const editing=(node:Node|null)=>{const element=node instanceof Element?node:node?.parentElement;return !!element?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])');};
+function editing(node:Node|null) {
+  let element=node instanceof Element?node:node?.parentElement;
+  while(element&&!(element instanceof HTMLElement))element=element.parentElement;
+  return !!element&&(element.isContentEditable||!!element.closest('input,textarea,select'));
+}
 export function Link({href,external=false,onError,onContextMenu,className,children,...rest}:LinkProps) {
   const scope=useContext(PresentationContext);
   if(!scope)throw new Error('Browser links require an active entry');

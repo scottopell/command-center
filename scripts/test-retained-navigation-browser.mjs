@@ -241,6 +241,8 @@ async function checkSourceMenus(page){
     await menu(editing);
     await editing.fill('Still editable');
     assert.equal(await editing.inputValue(),'Still editable');
+    await menu(link('editable-content'));
+    await menu(link('non-editable-content').getByText('Non-editable link text'),sourceMenu?{canceled:true,url:'https://link.invalid/synthetic'}:{});
     await menu(link('ordinary'));
     await menu(link('custom-menu'),{canceled:true});
     await doc.bridge('pause');
