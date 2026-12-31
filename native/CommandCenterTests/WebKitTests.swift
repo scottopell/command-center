@@ -123,6 +123,7 @@ import WebKit
             window.refreshCalls=[];window.refreshFocus=document.activeElement;
             {const refresh=window.commandCenterHost.refresh;
              window.commandCenterHost.refresh=(...args)=>{window.refreshCalls.push(args);return refresh(...args);};}
+            true
             """)
         let grant=try XCTUnwrap(invocation.refreshState.requestToken),firstResponder=shell.window.firstResponder
         shell.command.stringValue="STRAG DRAFT"
@@ -159,7 +160,7 @@ import WebKit
         try await waitFor{button.isEnabled}
         for (body,status) in [("return false","Refresh is no longer available for this screen."),("throw new Error('fixture failure')","fixture failure")] {
             let grant=try XCTUnwrap(invocation.refreshState.requestToken)
-            _=try await js("window.commandCenterHost.refresh=()=>{\(body)}")
+            _=try await js("window.commandCenterHost.refresh=()=>{\(body)};true")
             shell.refreshScreen()
             try await waitFor{self.shell.status.stringValue.contains(status)}
             XCTAssertFalse(button.isHidden);XCTAssertFalse(button.isEnabled);XCTAssertEqual(button.title,"Refresh")
