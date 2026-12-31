@@ -49,7 +49,7 @@ function LinkView({ initialUrl }: { initialUrl: string }) {
           </label>
           <div className="actions">
             <button type="submit">Add link</button>
-            <span>Click a link to open in the side panel · ⌘-click opens in Chrome</span>
+            <span>Click to open in the side panel · ⌘-click opens in your browser · Right-click for link actions</span>
           </div>
         </form>
 
@@ -64,7 +64,7 @@ function LinkView({ initialUrl }: { initialUrl: string }) {
                   {url}
                 </Link>{' '}
                 <Link href={url} external onError={err => setError(err.message)} className="muted">
-                  (Chrome)
+                  (browser)
                 </Link>
               </p>
             ))}

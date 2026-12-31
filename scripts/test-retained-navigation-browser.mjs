@@ -13,8 +13,8 @@ const usage=`Usage: node scripts/test-retained-navigation-browser.mjs \\
 Runs the built SDK in separate browser documents, with a simulated host bridge and
 synthetic owner replies. Scratch profile and intercepted fixture requests only;
 no network server, backend, app launch, pack installation, or native coverage.
-Default checks retainedNavigation and openBrowser independently, including older
-Shells that answer without a capability flag or ignore an unsupported request.
+Default checks retained navigation and link capabilities independently, including
+older Shells and trusted source-link context menu requests.
 With --legacy-runtime, pass an edf059fd build as --dist instead to test only
 that runtime's local Back wire.`;
 const {values}=parseArgs({options:{dist:{type:'string'},'playwright-core':{type:'string'},chromium:{type:'string'},'legacy-runtime':{type:'boolean'},help:{type:'boolean'}}});
@@ -61,8 +61,8 @@ async function fixtureAssets(dist){
   return {respond,fingerprint:manifest.fingerprint};
 }
 
-async function openDocument(page,id,role,tail,{retainedNavigation=true,openBrowser=true}={}){
-  await page.evaluate(({id,role,tail,retainedNavigation,openBrowser})=>{
+async function openDocument(page,id,role,tail,{retainedNavigation=true,openBrowser=true,sourceMenu=false}={}){
+  await page.evaluate(({id,role,tail,retainedNavigation,openBrowser,sourceMenu})=>{
     const iframe=document.createElement('iframe');
     iframe.id=id;
     iframe.title=id;
@@ -70,9 +70,10 @@ async function openDocument(page,id,role,tail,{retainedNavigation=true,openBrows
     const query=new URLSearchParams({role,tail});
     if(retainedNavigation)query.set('retainedNavigation','1');
     if(openBrowser)query.set('openBrowser','1');
+    if(sourceMenu)query.set('sourceMenu','1');
     iframe.src='/function?'+query;
     document.body.append(iframe);
-  },{id,role,tail,retainedNavigation,openBrowser});
+  },{id,role,tail,retainedNavigation,openBrowser,sourceMenu});
   const element=await page.locator('#'+id).elementHandle();
   const frame=await element.contentFrame();
   assert(frame);
@@ -204,6 +205,53 @@ async function checkOldShell(page){
   await source.remove();
 }
 
+async function checkSourceMenus(page){
+  for(const sourceMenu of [false,true]){
+    const doc=await openDocument(page,`source-menu-${sourceMenu}`,'LINKS','',{sourceMenu,openBrowser:!sourceMenu});
+    const {entryId,transitionToken}=await ready(doc,0);
+    const entry=doc.entry(entryId),link=name=>entry.locator(`[data-link=${name}]`);
+    const selected=link('selected').locator('[data-menu-target=nested]');
+    const editing=link('editing').getByRole('textbox');
+    await doc.frame.evaluate(()=>{
+      const fixture=window.fixture;
+      fixture.contextMenus=[];
+      document.addEventListener('contextmenu',event=>fixture.contextMenus.push({
+        trusted:event.isTrusted,canceled:event.defaultPrevented,x:event.clientX,y:event.clientY,
+      }));
+    });
+    async function menu(target,{trusted=true,canceled=false,url}={}){
+      const start=await doc.mark();
+      if(trusted)await target.click({button:'right'});
+      else await target.dispatchEvent('contextmenu',{button:2,bubbles:true,cancelable:true});
+      const {events,requests}=await doc.frame.evaluate(start=>({
+        events:window.fixture.contextMenus.splice(0),
+        requests:window.fixture.messages.slice(start).filter(({kind})=>['sourceMenu','openBrowser','openExternal','copySelection'].includes(kind)),
+      }),start);
+      assert.equal(events.length,1);
+      const [event]=events;
+      assert.equal(event.trusted,trusted);
+      assert.equal(event.canceled,canceled);
+      assert.deepEqual(requests,url?[{kind:'sourceMenu',entryId,transitionToken,url,x:event.x,y:event.y}]:[]);
+      if(url)assert(event.x>0&&event.y>0,'the native menu receives the pointer position');
+    }
+    await menu(selected); // A trusted right-click before handoff uses the default menu.
+    await resume(doc,transitionToken);
+    await menu(selected,{trusted:false});
+    await menu(selected,sourceMenu?{canceled:true,url:'https://link.invalid/selected?name=a%2Bb&n=2#detail'}:{});
+    await menu(editing);
+    await editing.fill('Still editable');
+    assert.equal(await editing.inputValue(),'Still editable');
+    await menu(link('editable-content'));
+    await menu(link('non-editable-content').getByText('Non-editable link text'),sourceMenu?{canceled:true,url:'https://link.invalid/synthetic'}:{});
+    await menu(link('ordinary'));
+    await menu(link('custom-menu'),{canceled:true});
+    await doc.bridge('pause');
+    await menu(selected);
+    await doc.bridge('dispose');
+    await doc.remove();
+  }
+}
+
 async function checkLinks(page){
   const unsupported='Opening links in the side panel requires a newer CommandCenter app.';
   const needsClick='not_ready: Open links with a fresh click once the function is interactive.';
@@ -213,7 +261,7 @@ async function checkLinks(page){
     ['advertised-browser',false,true,true],
     ['retained-browser',true,true,true],
   ]){
-    const source=await openDocument(page,host,'LINKS','',{retainedNavigation,openBrowser});
+    const source=await openDocument(page,host,'LINKS','',{retainedNavigation,openBrowser,sourceMenu:host==='retained-browser'});
     const {entryId,transitionToken}=await ready(source,0);
     await resume(source,transitionToken);
     const entry=source.entry(entryId),link=name=>entry.locator(`[data-link=${name}]`),error=entry.locator('[data-link-error]');
@@ -586,7 +634,7 @@ async function run(){
     assert(browser,'Expected Chromium headless');
     await page.goto(origin);
     if(values['legacy-runtime'])await checkLegacyRuntime(page);
-    else {await checkOldShell(page);await checkLinks(page);await check(page);}
+    else {await checkOldShell(page);await checkLinks(page);await checkSourceMenus(page);await check(page);}
     assert.deepEqual(errors,[]);
     const mode=values['legacy-runtime']?'legacy runtime Back wire':'retained navigation and link capability gates';
     console.log(`PASS ${mode}: ${browser}, SDK ${assets.fingerprint} (simulated bridge; no native Shell or responder coverage)`);

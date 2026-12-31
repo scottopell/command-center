@@ -32,6 +32,9 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
     let backend: Backend
     let externalOpener: (URL)->Bool
     let clipboardWriter: (String)->Bool
+    var sourceMenuPresenter: (NSMenu,NSPoint,NSView)->Void = { menu,point,view in
+        _ = menu.popUp(positioning:nil,at:point,in:view)
+    }
     let resources:NativeResources
     var catalog:FunctionCatalog
     var sdkRuntime:SDKRuntime
@@ -80,7 +83,7 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
     }
     #endif
 
-    init(resources:NativeResources,backend:Backend,clipboardWriter:@escaping (String)->Bool,externalOpener:@escaping (URL)->Bool,cookieReader:ChromeCookieReader,defaults:UserDefaults) {
+    init(resources:NativeResources,backend:Backend,clipboardWriter:@escaping (String)->Bool,externalOpener:@escaping (URL)->Bool,cookieReader:ChromeCookieReader,defaults:UserDefaults,showWindow:Bool=true) {
         self.resources=resources
         self.catalog=resources.catalog
         self.sdkRuntime=resources.runtime
@@ -139,7 +142,8 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
             }
             return event
         }
-        showEmpty(); focusCommand(); window.makeKeyAndOrderFront(nil)
+        showEmpty(); focusCommand()
+        if showWindow { window.makeKeyAndOrderFront(nil) }
         // REQ-ST-002: a brief trip away permanently excludes an unfinished sample.
         for (name,object) in [(NSApplication.didResignActiveNotification,NSApp as AnyObject),(NSWindow.didChangeOcclusionStateNotification,window as AnyObject)] {
             visibilityObservers.append(NotificationCenter.default.addObserver(forName:name,object:object,queue:.main){[weak self] _ in self?.active?.measurement?.observeVisibility()})
@@ -455,6 +459,7 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
         var query=components.percentEncodedQueryItems ?? []
         query.append(URLQueryItem(name:"screenRefresh",value:"1"))
         #if !RETAINED_NAVIGATION_PROBE
+        query.append(URLQueryItem(name:"sourceMenu",value:"1"))
         query.append(URLQueryItem(name:"openBrowser",value:"1"))
         #endif
         components.percentEncodedQueryItems=query
@@ -733,6 +738,14 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
             guard i.allowsMutation,let text=message["text"] as? String,!text.isEmpty else{return}
             guard text.utf8.count<=2*1024*1024 else{refuse("Selected text exceeds the 2 MiB clipboard limit.");return}
             if clipboardWriter(text){status.stringValue="Copied \(text.count) characters"}else{refuse("Could not copy selected text to the clipboard.")}
+        case "sourceMenu":
+            guard message["transitionToken"] as? String==i.transitionToken,i.allowsMutation,
+                  let view=web,let raw=message["url"] as? String,
+                  let x=message["x"] as? Double,let y=message["y"] as? Double,
+                  x.isFinite,y.isFinite,x>=0,y>=0,x<view.bounds.width,y<view.bounds.height else{return}
+            let bounds=view.bounds
+            let point=NSPoint(x:bounds.minX+x,y:view.isFlipped ? bounds.minY+y : bounds.maxY-y)
+            presentSourceMenu(raw,at:point,in:view,for:i)
         case "openExternal", "openBrowser":
             guard let id=message["id"] as? Int else{return}
             guard i.allowsMutation else{reply(id,["ok":false,"error":["code":"not_ready","message":"Open links after the function is interactive."]],generation);return}
@@ -838,6 +851,33 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
         NSApp.updateWindows();window.displayIfNeeded();CATransaction.flush()
     }
     func reason(_ error:Error)->String { (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String ?? error.localizedDescription }
+    // REQ-SH-015: this opens externally without changing the function or side panel.
+    private func presentSourceMenu(_ raw:String,at point:NSPoint,in view:FunctionWebView,for invocation:Invocation) {
+        guard ExternalLinks.allowed(raw,localOrigins:catalog.localSourceOrigins) != nil else{
+            refuse("Only HTTPS sources and registered local sources can be opened.");return
+        }
+        let transition=invocation.transition,menu=NSMenu()
+        menu.autoenablesItems=false
+        for (title,copy) in [("Open in browser",false),("Copy link",true)] {
+            let target=SourceMenuAction { [weak self,weak invocation,weak view] in
+                // Menu tracking runs a nested event loop; Back can even restore the same entry ID.
+                guard let self=self,let invocation=invocation,let view=view,
+                      self.displays(invocation,in:view,at:transition),invocation.allowsMutation else{return}
+                guard let url=ExternalLinks.allowed(raw,localOrigins:self.catalog.localSourceOrigins) else{
+                    self.refuse("This source is no longer allowed.");return
+                }
+                if copy {
+                    if self.clipboardWriter(url.absoluteString) { self.status.stringValue="Copied link" }
+                    else { self.refuse("Could not copy this link to the clipboard.") }
+                } else if !self.externalOpener(url) {
+                    self.refuse("The system could not open this link.")
+                }
+            }
+            let item=NSMenuItem(title:title,action:#selector(SourceMenuAction.invoke(_:)),keyEquivalent:"")
+            item.target=target;item.representedObject=target;menu.addItem(item)
+        }
+        sourceMenuPresenter(menu,point,view)
+    }
     func webView(_ webView:WKWebView,decidePolicyFor navigationAction:WKNavigationAction,decisionHandler:@escaping(WKNavigationActionPolicy)->Void) {
         // Only this generation's initial document may load. An in-place reload would
         // retain its bridge generation while replacing the JS entry stack underneath it.
@@ -934,4 +974,11 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
             if result["ok"] as? Bool==true {self?.status.stringValue="Identity saved · relaunch DRQS to use it"}else{self?.status.stringValue=(result["error"] as? [String:Any])?["message"] as? String ?? "Identity could not be saved"}
         }
     }
+}
+
+// NSMenuItem's target is weak; representedObject keeps the action alive while tracking.
+private final class SourceMenuAction: NSObject {
+    let action:()->Void
+    init(_ action:@escaping ()->Void) { self.action=action }
+    @objc func invoke(_ sender:Any?) { action() }
 }

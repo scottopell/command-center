@@ -905,6 +905,8 @@
       ],
       "tests": [
         "native/CommandCenterTests/InvocationTests.swift",
+        "native/CommandCenterTests/SourceLinkMenuTests.swift",
+        "scripts/test-retained-navigation-browser.mjs",
         "verification/screen-smoke.json"
       ]
     },
