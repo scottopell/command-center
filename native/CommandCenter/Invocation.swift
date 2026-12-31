@@ -46,6 +46,9 @@ final class Invocation {
     private(set) var navigationHandshake: NavigationHandshake?
     var focused = false
     var pending = PendingText()
+    private var entryContexts=[String:String]()
+    var entryContext:String {entryContexts[entryID] ?? ""}
+    func setEntryContext(_ context:String) {entryContexts[entryID]=context}
     var siblingIndex = 0, siblingCount = 0
     private(set) var entryStack = ["root"]
     var entryID: String { entryStack.last! }
@@ -110,11 +113,13 @@ final class Invocation {
             entryStack.append(id)
         case "replace":
             guard allowsMutation, depth == entryDepth, !entryStack.contains(id) else{return false}
+            entryContexts.removeValue(forKey:entryID)
             entryStack[entryStack.count - 1] = id
         case "back":
             // Old SDKs post Back but return undefined. There is no separate acknowledgment.
             guard !supportsRetainedNavigation || navigationHandshake?.kind == .back else{return false}
             guard entryDepth > 1, depth == entryDepth - 1, entryStack[entryStack.count - 2] == id else{return false}
+            entryContexts.removeValue(forKey:entryID)
             entryStack.removeLast()
         default: return false
         }

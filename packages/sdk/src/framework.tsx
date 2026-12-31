@@ -50,6 +50,18 @@ export function useNavigation<S extends ScreenRegistry>(screens:S):Navigation<S>
   const {navigate}=scope;
   return {pushSequence:(name,sequence)=>navigate(screens,'collection',name,sequence),push:(name,params)=>navigate(screens,'push',name,params),replace:(name,params)=>navigate(screens,'replace',name,params)};
 }
+// REQ-SH-018: screen context is presentation text, not input or readiness.
+export function useFunctionContext(context:string|undefined) {
+  const scope=useContext(PresentationContext);
+  if(!scope)throw new Error('Function context requires an active entry');
+  useLayoutEffect(()=>{
+    if(context!==undefined)return scope.publishContext(Array.from(context.trim().replace(/\s+/g,' ')).slice(0,240).join(''));
+  },[scope,context]);
+}
+export function FunctionHeader({context,children}:{context?:string;children?:React.ReactNode}) {
+  useFunctionContext(context);
+  return children?<div className="function-actions">{children}</div>:null;
+}
 interface Host {
   reply(id:number,body:any):void;handoff(segments:string[],token?:string):void;activate(token?:string):void;pause():void;dispose():void;
   admitEntry(entryId:string):void;back():boolean;step(direction:-1|1):void;selectAllDisplay(entryId:string):void;diagnostics():unknown;
@@ -58,6 +70,7 @@ interface Host {
 declare global {interface Window {webkit?:{messageHandlers:{commandCenter:{postMessage(message:unknown):void}}};commandCenterHost:Host}}
 type Presentation=EntryPresentation&{
   functions:FunctionNavigation;openExternal:Client['openExternal'];openBrowser:Client['openBrowser'];
+  publishContext:(context:string)=>()=>void;
   reportLinkError:(message:string)=>void;onQueryCommit:()=>void;
   navigate:(registry:ScreenRegistry,intent:NavigationIntent,name:string,params:unknown)=>void;
 };
@@ -162,7 +175,14 @@ export function mount<P>(definition:FunctionDefinition<P>,tail:string) {
       pending.set(requestId,{resolve,reject,cleanup:()=>clearTimeout(timeout)});
       send({kind,id:requestId,entryId:id,transitionToken:current()!.transitionToken,url});
     });
+    let contextOwner:symbol|undefined;
+    const sendContext=(context:string)=>send({kind:'chrome',entryId:id,transitionToken:current()!.transitionToken,context});
     const scope:Presentation={isCurrent,canAct,
+      publishContext:context=>{
+        if(!isCurrent())return ()=>{};
+        const owner=contextOwner=Symbol();sendContext(context);
+        return ()=>{if(contextOwner===owner){contextOwner=undefined;if(isCurrent())sendContext('');}};
+      },
       functions:{pushFunction:(name,options)=>{
         if(!canAct())return;
         if(!retainedNavigation){notice('Opening another function requires a newer CommandCenter app.');return;}

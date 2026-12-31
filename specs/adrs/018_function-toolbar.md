@@ -2,7 +2,7 @@
 
 Date: 2026-11-03
 
-Status: Accepted
+Status: Accepted; row placement and active highlighting superseded by [REQ-SH-001, REQ-SH-017 and REQ-SH-018](../shell/requirements.md).
 
 Affects: REQ-SH-001, REQ-SH-003, REQ-SH-005, REQ-SH-017, REQ-NV-007, REQ-NV-012
 

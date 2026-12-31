@@ -9,6 +9,9 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
     let commandFrame = CommandInputFrame()
     let autocompleteButton = NSButton()
     let functionToolbar = FunctionToolbar(frame:.zero)
+    let functionChrome = FunctionChrome(frame:.zero)
+    private var launcherHeight:NSLayoutConstraint!
+    private var chromeHeight:NSLayoutConstraint!
     let content = NSView()
     let browserDivider = BrowserDividerView()
     let browserPanel: BrowserPanel
@@ -18,10 +21,7 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
     var browserLeadingToBase: NSLayoutConstraint!
     private(set) var browserOpen = false
     private(set) var browserExpanded = false
-    let backButton = NSButton(title:"‹ Back",target:nil,action:nil)
-    let previousButton = NSButton(title:"Previous",target:nil,action:nil)
-    let nextButton = NSButton(title:"Next",target:nil,action:nil)
-    let siblingPosition = NSTextField(labelWithString:"")
+    var backButton:NSButton {functionChrome.back}
     let status = NSTextField(labelWithString: "READY · Enter a function mnemonic")
     let overlay = NSTextField(labelWithString: "")
     let suggestions = NSStackView()
@@ -94,7 +94,9 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
         browserPanel.onToggleExpand = { [weak self] in self?.toggleBrowserExpanded() }
         browserPanel.onClose = { [weak self] in self?.hideBrowserPanel() }
         browserDivider.onDragDelta = { [weak self] delta in self?.resizeBrowserPanel(by: delta) }
-        functionToolbar.onLaunch={ [weak self] mnemonic in self?.launchFunction(mnemonic) }
+        functionToolbar.onLaunch={ [weak self] mnemonic in
+            guard let self=self,self.active==nil else{return};self.launchFunction(mnemonic)
+        }
         window.title = "CommandCenter"; window.minSize = NSSize(width:930,height:620); window.center()
         window.backgroundColor = NSColor(calibratedWhite:0.04,alpha:1)
         reloadCatalog()
@@ -157,7 +159,7 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
         commandFrame.layer?.borderWidth=1;commandFrame.layer?.borderColor=commandOrange.cgColor
         command.maximumNumberOfLines=1;command.cell?.usesSingleLineMode=true
         updateCommandFeedback()
-        let bar=NSStackView(views:[backButton,previousButton,nextButton,siblingPosition,commandFrame]);bar.orientation = .horizontal;bar.alignment = .centerY;bar.distribution = .fill;bar.spacing=6;bar.detachesHiddenViews=true
+        let bar=NSStackView(views:[commandFrame]);bar.orientation = .horizontal;bar.alignment = .centerY;bar.distribution = .fill
         bar.edgeInsets=NSEdgeInsets(top:8,left:12,bottom:8,right:12)
         command.setContentHuggingPriority(.init(1),for:.horizontal)
         command.setContentCompressionResistancePriority(.init(1),for:.horizontal)
@@ -173,19 +175,11 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
         overlay.font = .monospacedSystemFont(ofSize:17,weight:.medium);overlay.textColor=amber;overlay.maximumNumberOfLines=0;overlay.alignment = .center
         capture.shell=self; capture.isRichText=false;capture.isAutomaticQuoteSubstitutionEnabled=false;capture.isAutomaticDashSubstitutionEnabled=false;capture.isAutomaticSpellingCorrectionEnabled=false;capture.drawsBackground=false;capture.textColor = .clear
         browserDivider.isHidden=true;browserPanel.isHidden=true
-        [bar,functionToolbar,content,browserDivider,browserPanel,status,transientNotice,capture,suggestionPanel].forEach{ $0.translatesAutoresizingMaskIntoConstraints=false;base.addSubview($0) }
+        [bar,functionToolbar,functionChrome,content,browserDivider,browserPanel,status,transientNotice,capture,suggestionPanel].forEach{ $0.translatesAutoresizingMaskIntoConstraints=false;base.addSubview($0) }
         content.addSubview(overlay);overlay.translatesAutoresizingMaskIntoConstraints=false
         backButton.target=self;backButton.action=#selector(pointerBack)
-        backButton.refusesFirstResponder=true;backButton.font = .monospacedSystemFont(ofSize:12,weight:.medium)
-        for (button,action,hint) in [(previousButton,#selector(previousSibling),"Previous item · ⌘⌥↑"),(nextButton,#selector(nextSibling),"Next item · ⌘⌥↓")] {
-            button.target=self;button.action=action;button.toolTip=hint;button.refusesFirstResponder=true
-            button.font = .monospacedSystemFont(ofSize:12,weight:.medium)
-        }
-        siblingPosition.font = .monospacedSystemFont(ofSize:11,weight:.regular);siblingPosition.textColor=amber
-        for view in [backButton,previousButton,nextButton,siblingPosition] {
-            view.setContentHuggingPriority(.required,for:.horizontal)
-            view.setContentCompressionResistancePriority(.required,for:.horizontal)
-        }
+        functionChrome.previous.target=self;functionChrome.previous.action=#selector(previousSibling)
+        functionChrome.next.target=self;functionChrome.next.action=#selector(nextSibling)
         packsButton.target=self;packsButton.action=#selector(showPackManagement);packsButton.refusesFirstResponder=true
         transientNotice.font = .monospacedSystemFont(ofSize:11,weight:.medium);transientNotice.textColor=commandOrange
         transientNotice.setContentHuggingPriority(.required,for:.horizontal)
@@ -202,17 +196,20 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
         contentTrailingToDivider=content.trailingAnchor.constraint(equalTo:browserDivider.leadingAnchor)
         browserWidthConstraint=browserPanel.widthAnchor.constraint(equalToConstant:560)
         browserLeadingToBase=browserPanel.leadingAnchor.constraint(equalTo:base.leadingAnchor)
+        launcherHeight=functionToolbar.heightAnchor.constraint(equalToConstant:34)
+        chromeHeight=functionChrome.heightAnchor.constraint(equalToConstant:0)
         NSLayoutConstraint.activate([
             bar.topAnchor.constraint(equalTo:base.topAnchor),bar.leadingAnchor.constraint(equalTo:base.leadingAnchor),bar.trailingAnchor.constraint(equalTo:base.trailingAnchor),bar.heightAnchor.constraint(equalToConstant:50),commandFrame.heightAnchor.constraint(equalToConstant:32),commandFrame.widthAnchor.constraint(greaterThanOrEqualToConstant:240),
-            backButton.heightAnchor.constraint(equalToConstant:26),previousButton.heightAnchor.constraint(equalToConstant:26),nextButton.heightAnchor.constraint(equalToConstant:26),
+            commandFrame.leadingAnchor.constraint(equalTo:bar.leadingAnchor,constant:12),commandFrame.trailingAnchor.constraint(equalTo:bar.trailingAnchor,constant:-12),
             command.leadingAnchor.constraint(equalTo:commandFrame.leadingAnchor,constant:10),command.trailingAnchor.constraint(equalTo:autocompleteButton.leadingAnchor,constant:-6),command.centerYAnchor.constraint(equalTo:commandFrame.centerYAnchor),command.heightAnchor.constraint(equalToConstant:command.intrinsicContentSize.height),
             autocompleteButton.trailingAnchor.constraint(equalTo:commandFrame.trailingAnchor,constant:-5),autocompleteButton.centerYAnchor.constraint(equalTo:commandFrame.centerYAnchor),autocompleteButton.widthAnchor.constraint(equalToConstant:26),autocompleteButton.heightAnchor.constraint(equalToConstant:26),
             suggestionPanel.topAnchor.constraint(equalTo:bar.bottomAnchor,constant:-1),suggestionPanel.leadingAnchor.constraint(equalTo:commandFrame.leadingAnchor),suggestionPanel.trailingAnchor.constraint(equalTo:commandFrame.trailingAnchor),suggestionHeight,
             suggestions.topAnchor.constraint(equalTo:suggestionPanel.topAnchor),suggestions.bottomAnchor.constraint(equalTo:suggestionPanel.bottomAnchor),suggestions.leadingAnchor.constraint(equalTo:suggestionPanel.leadingAnchor),suggestions.trailingAnchor.constraint(equalTo:suggestionPanel.trailingAnchor),
-            functionToolbar.topAnchor.constraint(equalTo:bar.bottomAnchor),functionToolbar.leadingAnchor.constraint(equalTo:base.leadingAnchor),functionToolbar.trailingAnchor.constraint(equalTo:base.trailingAnchor),functionToolbar.heightAnchor.constraint(equalToConstant:34),
-            content.topAnchor.constraint(equalTo:functionToolbar.bottomAnchor),content.leadingAnchor.constraint(equalTo:base.leadingAnchor),contentTrailingToBase,content.bottomAnchor.constraint(equalTo:status.topAnchor,constant:-5),
-            browserDivider.topAnchor.constraint(equalTo:functionToolbar.bottomAnchor),browserDivider.bottomAnchor.constraint(equalTo:status.topAnchor,constant:-5),browserDivider.trailingAnchor.constraint(equalTo:browserPanel.leadingAnchor),browserDivider.widthAnchor.constraint(equalToConstant:5),
-            browserPanel.topAnchor.constraint(equalTo:functionToolbar.bottomAnchor),browserPanel.bottomAnchor.constraint(equalTo:status.topAnchor,constant:-5),browserPanel.trailingAnchor.constraint(equalTo:base.trailingAnchor),browserWidthConstraint,
+            functionToolbar.topAnchor.constraint(equalTo:bar.bottomAnchor),functionToolbar.leadingAnchor.constraint(equalTo:base.leadingAnchor),functionToolbar.trailingAnchor.constraint(equalTo:base.trailingAnchor),launcherHeight,
+            functionChrome.topAnchor.constraint(equalTo:functionToolbar.bottomAnchor),functionChrome.leadingAnchor.constraint(equalTo:base.leadingAnchor),functionChrome.trailingAnchor.constraint(equalTo:base.trailingAnchor),chromeHeight,
+            content.topAnchor.constraint(equalTo:functionChrome.bottomAnchor),content.leadingAnchor.constraint(equalTo:base.leadingAnchor),contentTrailingToBase,content.bottomAnchor.constraint(equalTo:status.topAnchor,constant:-5),
+            browserDivider.topAnchor.constraint(equalTo:functionChrome.bottomAnchor),browserDivider.bottomAnchor.constraint(equalTo:status.topAnchor,constant:-5),browserDivider.trailingAnchor.constraint(equalTo:browserPanel.leadingAnchor),browserDivider.widthAnchor.constraint(equalToConstant:5),
+            browserPanel.topAnchor.constraint(equalTo:functionChrome.bottomAnchor),browserPanel.bottomAnchor.constraint(equalTo:status.topAnchor,constant:-5),browserPanel.trailingAnchor.constraint(equalTo:base.trailingAnchor),browserWidthConstraint,
             status.leadingAnchor.constraint(equalTo:base.leadingAnchor,constant:12),status.trailingAnchor.constraint(equalTo:transientNotice.leadingAnchor,constant:-12),status.bottomAnchor.constraint(equalTo:base.bottomAnchor,constant:-7),
             overlay.centerXAnchor.constraint(equalTo:content.centerXAnchor),overlay.centerYAnchor.constraint(equalTo:content.centerYAnchor),overlay.widthAnchor.constraint(lessThanOrEqualTo:content.widthAnchor,constant:-70),
             transientNotice.trailingAnchor.constraint(equalTo:base.trailingAnchor,constant:-12),transientNotice.centerYAnchor.constraint(equalTo:status.centerYAnchor),
@@ -429,7 +426,6 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
         invocation.apiEpoch=runtime.manifest.apiEpoch
         invocation.runtimeFingerprint=runtime.manifest.fingerprint
         invocation.ownsInput=ownsInput;invocation.pending=pending
-        functionToolbar.setActiveFunction(invocation.mnemonic)
         beginMeasurement(invocation,kind:"launch",started:acceptedAt)
         updateBackControl()
         if replaceCommand{displayLaunchCommand(invocation)}
@@ -486,17 +482,23 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
     }
     func validateMenuItem(_ item:NSMenuItem) -> Bool {
         if item.action == #selector(backShortcut){return browserFocused ? browserPanel.webView?.canGoBack == true : canGoBack}
-        if item.action == #selector(previousSibling){return previousButton.isEnabled}
-        if item.action == #selector(nextSibling){return nextButton.isEnabled}
+        if item.action == #selector(previousSibling){return functionChrome.previous.isEnabled}
+        if item.action == #selector(nextSibling){return functionChrome.next.isEnabled}
         return true
     }
     // REQ-NV-012: controls show only bounded position metadata and never queue work.
     func updateBackControl() {
-        backButton.isHidden=active==nil;backButton.isEnabled=canGoBack
-        let count=active?.siblingCount ?? 0,index=active?.siblingIndex ?? 0,ready=active?.allowsMutation == true
-        previousButton.isHidden=count==0;nextButton.isHidden=count==0;siblingPosition.isHidden=count==0
-        previousButton.isEnabled=ready && index>1;nextButton.isEnabled=ready && index<count
-        siblingPosition.stringValue=count>0 ? "\(index) / \(count) loaded" : ""
+        let i=active
+        functionToolbar.isHidden=i != nil;launcherHeight.constant=i==nil ? 34 : 0
+        functionChrome.isHidden=i==nil;chromeHeight.constant=i==nil ? 0 : 40
+        backButton.isEnabled=canGoBack
+        guard let i=i else{
+            functionChrome.previous.isEnabled=false;functionChrome.next.isEnabled=false
+            return
+        }
+        let title=i.contracts[i.mnemonic]?.title ?? i.mnemonic
+        let ready=i.allowsMutation,index=i.siblingIndex,count=i.siblingCount
+        functionChrome.update(mnemonic:i.mnemonic,title:title,context:i.entryContext,index:index,count:count,previousEnabled:ready && index>1,nextEnabled:ready && index<count)
     }
     @objc func previousSibling(){moveSibling(-1)}
     @objc func nextSibling(){moveSibling(1)}
@@ -514,7 +516,6 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
             retireCurrent()
             active=parent.invocation;web=parent.view
             if input.replaceCommand{displayLaunchCommand(parent.invocation)}
-            functionToolbar.setActiveFunction(parent.invocation.mnemonic)
             reveal(parent.invocation,ownsInput:input.resume)
             return
         }
@@ -682,6 +683,12 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
         }
         guard i.matchesDisplay(entry:message["entryId"],token:message["transitionToken"]) else{refuseStaleRequest();return}
         switch kind {
+        case "chrome":
+            // Context is presentation only. Require a token even on the first display,
+            // so a late message from a prior display of this same entry cannot win.
+            guard message["transitionToken"] as? String==i.transitionToken,i.phase != .error,
+                  let context=message["context"] as? String,context.utf8.count<=960,context.unicodeScalars.count<=240 else{return}
+            i.setEntryContext(context);updateBackControl()
         case "siblings":
             guard let index=message["index"] as? Int,let count=message["count"] as? Int,
                   (count==0 && index==0)||(1...200).contains(count) && (1...count).contains(index) else{return}
@@ -833,7 +840,7 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
     func retireCurrent() {
         window.functionCanOwnFocus=false
         let current=active,view=web
-        active=nil;web=nil;functionToolbar.setActiveFunction(nil);updateBackControl();clearCapture()
+        active=nil;web=nil;updateBackControl();clearCapture()
         if let current=current{retire(current,view:view)}
     }
     func retire(_ invocation:Invocation,view:FunctionWebView?) {

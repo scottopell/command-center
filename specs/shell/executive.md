@@ -29,9 +29,10 @@ The shell owns command admission, invocation identity, buffered input, and visua
 | **REQ-SH-015:** Open sources outside the function document | ✅ Complete | URL/phase/generation guards, trusted-click check and bundled navigation tested; live archive handoff observed. |
 | **REQ-SH-016:** Copy intentionally selected display text | ✅ Complete | Actual WebKit selection, native Select All/pasteboard and authority/size/failure guards verified. |
 
-| **REQ-SH-017:** Launch from a visible function toolbar | ✅ Complete | Catalog shortcuts, overflow, fresh launches, active highlighting, focus-safe refresh and inline navigation verified. |
+| **REQ-SH-017:** Launch from a visible function toolbar | ✅ Complete | Catalog and overflow shortcuts launch fresh functions; the launcher is hidden while a function is active. |
+| **REQ-SH-018:** Keep function identity and browsing in a compact control row | Implemented | Packaged STRAG and SLOW exercise context and retained navigation; native geometry and pointer Back have separate AppKit coverage. |
 
-**Progress:** 16 of 16 active requirements complete; 1 deprecated requirement retained.
+**Progress:** 16 of 17 active requirements complete; 1 deprecated requirement retained.
 
 Implementation evidence: [code, tests and measurement scope](../../verification/README.md).
 

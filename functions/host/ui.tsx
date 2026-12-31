@@ -1,7 +1,7 @@
 import {hostContract} from '../../packages/contracts/src/builtins.ts';
 import {useRef,useState} from 'react';
 import './style.css';
-import {defineFunction} from '../../packages/sdk/src/framework.tsx';
+import {FunctionHeader,defineFunction} from '../../packages/sdk/src/framework.tsx';
 import {defineQuery,useDataQuery,QueryStatus} from '../../packages/sdk/src/queries.tsx';
 import {useReadingFind} from '../shared/reading-find.tsx';
 
@@ -28,7 +28,7 @@ function HostView(){
       <div className="section-heading">USER SERVICES <span>Read-only · reachability is not application health</span></div><label className="filter-label">Filter<input value={filter} onChange={e=>setFilter(e.target.value)} placeholder="Service label"/></label>
       <div className="service-layout"><table><thead><tr><th>Service label</th><th>Runtime</th><th>PID</th><th>Last exit</th></tr></thead><tbody>{snapshot.services.filter(s=>String(s.label).toLowerCase().includes(filter.toLowerCase())).map(s=><tr key={String(s.label)} data-nav-item={String(s.label)} className={selected===s.label?'selected':''}><td><button className="link" onClick={()=>setSelected(String(s.label))}>{highlight(String(s.label))}</button></td><td>{highlight(value(s.state))}</td><td>{highlight(value(s.pid))}</td><td>{highlight(value(s.lastExit))}</td></tr>)}</tbody></table><aside>{service?<><h2>{highlight(String(service.label))}</h2>{fields(Object.entries(service).filter(([k])=>k!=='label'))}</>:<p className="muted">{selected?'The selected service is not in this snapshot. ':''}Select a service to inspect its definitions, declared paths, logs, and port observations.</p>}</aside></div></>;
   },{currentClass:'host-find-current'});
-  return <div className={`function host${findText?' finding':''}`} aria-busy={query.isFetching} data-initial-focus tabIndex={0}><header className="function-header"><strong>HOST</strong><span>Local machine and user services</span><button ref={refreshButton} aria-disabled={query.isFetching} onClick={()=>{if(!query.isFetching)void query.refetch();}}>{query.isFetching?'Reading…':'Refresh'}</button></header><main>
+  return <div className={`function host${findText?' finding':''}`} aria-busy={query.isFetching} data-initial-focus tabIndex={0}><FunctionHeader context="Machine & services"><button ref={refreshButton} aria-disabled={query.isFetching} onClick={()=>{if(!query.isFetching)void query.refetch();}}>{query.isFetching?'Reading…':'Refresh'}</button></FunctionHeader><main>
     <div ref={statusRegion}><QueryStatus query={{...query,refetch:retry}}/></div>
     {snapshot&&findBar('Find observations','host-find')}
     {observations}

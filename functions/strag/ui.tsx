@@ -1,6 +1,6 @@
 import {useMemo} from 'react';
 import {z} from 'zod';
-import {defineFunction,defineScreen,defineScreens,useNavigation} from '../../packages/sdk/src/framework.tsx';
+import {FunctionHeader,defineFunction,defineScreen,defineScreens,useNavigation} from '../../packages/sdk/src/framework.tsx';
 import {choice,dateRange,defineQuery,FilterBar,QueryContent,QueryStatus,toggle,useDataQuery} from '../../packages/sdk/src/queries.tsx';
 import {stragContract,type TransitionRecord} from '../../packages/contracts/src/diagnostics.ts';
 import {useReadingFind} from '../shared/reading-find.tsx';
@@ -47,7 +47,7 @@ function TransitionDetails({record:r}:{record:TransitionRecord}){
 function Detail({id}:{id:string}){
   const query=useDataQuery(transitionDetail,{id});
   return <div className="function" data-initial-focus tabIndex={0}>
-    <header className="function-header"><strong>STRAG</strong><span>Transition detail</span></header>
+    <FunctionHeader context="Transition detail"/>
     <main><QueryContent query={query}>{record=><TransitionDetails record={record}/>}</QueryContent></main>
   </div>;
 }
@@ -69,9 +69,9 @@ function StragView(){
   }
 
   return <div className="function">
-    <header className="function-header"><strong>STRAG</strong><span>CommandCenter transition diagnostics · local history</span>
+    <FunctionHeader context="Local history">
       <button type="button" aria-disabled={refreshUnavailable} onClick={refresh}>Refresh</button>
-    </header>
+    </FunctionHeader>
     <main>
       <FilterBar query={query} options={options} ariaLabel="Transition filters"/>
       <p className="muted">500 ms foreground budget · {includeSlow?'SLOW included':'SLOW hidden'} · SLOW is an intentional delay test</p>

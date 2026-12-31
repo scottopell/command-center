@@ -8,7 +8,6 @@ extension Shell {
         do {sdkRuntime=try SDKRuntime.selected(in:backend.directory,descriptor:catalog.runtime,bundled:resources.runtime);runtimeError=nil}
         catch {runtimeError="Update required: the local SDK runtime is unavailable or incompatible. Reinstall CommandCenter and its service."}
         functionToolbar.setFunctions(entries)
-        functionToolbar.setActiveFunction(active?.mnemonic)
         if reconcile{reconcileInstallation()}
     }
     var hasNavigationHistory:Bool {

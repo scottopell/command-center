@@ -98,7 +98,7 @@ WHEN the operator moves to an adjacent sequence item, THE SYSTEM SHALL replace t
 
 ### REQ-NV-012: Provide consistent sibling controls and shortcuts
 
-THE SYSTEM SHALL provide framework Previous/Next controls and a position within the loaded sequence. Command-Option-Up and Command-Option-Down SHALL request the previous and next item while function input is interactive and focus is outside editable controls. These shortcuts SHALL preserve ordinary command-field and editable-control behavior. Controls SHALL be unavailable during loading, failure or command focus. Repeated key events and additional movement while a transition is pending SHALL NOT queue more transitions. Covered or retired entries SHALL NOT change the active sequence. Ordinary push or replace outside sequence movement SHALL NOT inherit a sequence implicitly.
+WHEN the current entry belongs to a sibling sequence, THE SYSTEM SHALL show Previous/Next controls and the loaded position in the native control row alongside the distinct Back control. Command-Option-Up and Command-Option-Down SHALL request the previous and next item while function input is interactive and focus is outside editable controls. These shortcuts SHALL preserve ordinary command-field and editable-control behavior. Previous and Next SHALL NOT move the sequence during loading, failure or command focus. Repeated key events and additional movement while a transition is pending SHALL NOT queue more transitions. Covered or retired entries SHALL NOT change the active sequence. Ordinary push or replace outside sequence movement SHALL NOT inherit a sequence implicitly.
 
 **Rationale:** Keyboard browsing is predictable without stealing editing keys or introducing an input queue.
 

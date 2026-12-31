@@ -126,6 +126,8 @@ Listing, metrics and DDSQL share one 20-second budget from worker invocation adm
 
 ## Navigation and source links
 
+The native control row already shows the mnemonic and catalog title. Use `<FunctionHeader context="Queue" />` from `@command-center/sdk` for short screen context. Existing function actions can be children of `FunctionHeader`; they stay in the document. Context does not affect input or readiness.
+
 Declare child screens with `defineScreen({params: schema, View})`, group them with `defineScreens`, and pass that registry in the function definition. `useNavigation(screens)` provides typed push, replace and pushSequence. The framework owns Back, a maximum depth of four, retained covered screens, primary scroll/focus restoration, and sibling Previous/Next replacement. Use `data-nav-item` for stable row identity. There is no app-specific back handler or per-sibling draft restoration.
 
 Use `<Link href="https://...">Label</Link>` (or `useOpenBrowser()` / `useOpenExternal()`) from `@command-center/sdk` to open validated sources directly from a fresh human click. `<Link>` opens in CommandCenter's isolated side-panel browser by default, while ⌘-click (or `<Link href="..." external>`) opens externally in the system browser. The side-panel browser runs in a separate non-persistent `WKWebView` with no native bridge and copies available macOS Chrome cookies for HTTPS sites without writing to Chrome's files or exposing cookies to functions. Frontends cannot fetch remote scripts/data or replace their document with an external page. Exact loopback HTTP source origins must be declared in `localSourceOrigins`; HTTPS sources are supported. Backend credentials and persistence handles never enter the WebView.

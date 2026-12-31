@@ -72,26 +72,23 @@ import WebKit
     func shortcut(_ mnemonic:String)->NSButton? {
         shell.functionToolbar.subviews.compactMap{$0 as? NSButton}.first{$0.identifier?.rawValue=="function:"+mnemonic}
     }
-    // REQ-SH-017: shortcuts share destructive launch and native buffered-input handoff.
-    func testToolbarLaunchesBareFunctionFreshAndTracksInvocationInsteadOfDraft() async throws {
-        launch("SLOW 0 NAV");try await waitFor{self.shell.active?.phase == .interactive}
-        _=try await js("document.querySelector('[name=title]').value='old draft'")
-        let original=shell.active!.id
-        shell.focusCommand();shell.command.stringValue="DRQS A 42"
-        XCTAssertEqual(shell.functionToolbar.activeMnemonic,"SLOW")
+    // REQ-SH-017/018: home shortcuts launch through ordinary admission; command focus doesn't show them.
+    func testLauncherIsOnlyShownWithoutAnInvocation() async throws {
+        XCTAssertFalse(shell.functionToolbar.isHidden);XCTAssertTrue(shell.functionChrome.isHidden)
+        shell.command.stringValue="DRQS A 42"
         try XCTUnwrap(shortcut("SLOW")).performClick(nil)
-        XCTAssertNotEqual(shell.active?.id,original);XCTAssertEqual(shell.active?.tail,"")
+        XCTAssertEqual(shell.active?.mnemonic,"SLOW");XCTAssertEqual(shell.active?.tail,"")
         XCTAssertEqual(shell.command.stringValue,"SLOW");shell.append("fresh input")
+        XCTAssertTrue(shell.functionToolbar.isHidden);XCTAssertFalse(shell.functionChrome.isHidden)
         try await waitFor{self.shell.active?.phase == .interactive}
         try await equalJS("document.querySelector('[name=title]').value","fresh input")
         shell.focusCommand();shell.command.stringValue="EDITED COMMAND"
-        XCTAssertEqual(shell.functionToolbar.activeMnemonic,"SLOW")
-        XCTAssertEqual(shortcut("SLOW")?.layer?.borderWidth,1)
-        try XCTUnwrap(shortcut("HOST")).performClick(nil)
-        XCTAssertEqual(shell.active?.mnemonic,"HOST");XCTAssertEqual(shell.active?.tail,"")
-        XCTAssertEqual(shell.command.stringValue,"HOST");XCTAssertEqual(shell.functionToolbar.activeMnemonic,"HOST")
-        shell.focusCommand();shell.escape();XCTAssertNil(shell.active);XCTAssertNil(shell.functionToolbar.activeMnemonic)
-        XCTAssertEqual(shortcut("HOST")?.layer?.borderWidth,0)
+        XCTAssertTrue(shell.functionToolbar.isHidden);XCTAssertEqual(shell.functionChrome.mnemonic.stringValue,"SLOW")
+        shell.escape();XCTAssertNil(shell.active)
+        XCTAssertFalse(shell.functionToolbar.isHidden);XCTAssertTrue(shell.functionChrome.isHidden)
+        launch("SLOW 0 FAIL");try await waitFor{self.shell.active?.phase == .error}
+        XCTAssertTrue(shell.functionToolbar.isHidden);XCTAssertFalse(shell.functionChrome.isHidden)
+        XCTAssertEqual(shell.functionChrome.mnemonic.stringValue,"SLOW");XCTAssertFalse(shell.backButton.isEnabled)
     }
 
     // REQ-SH-017: every shortcut remains reachable on small windows, with one launch action.
@@ -107,9 +104,8 @@ import WebKit
         XCTAssertFalse(toolbar.overflowButton.isHidden);XCTAssertEqual(visible+hidden,functions.map{$0.0})
         XCTAssertLessThanOrEqual(toolbar.overflowButton.frame.maxX,toolbar.managementButton.frame.minX-4)
         for button in buttons where !button.isHidden {XCTAssertLessThanOrEqual(button.frame.maxX,toolbar.overflowButton.frame.minX-4)}
-        let last=try XCTUnwrap(menu.items.last);toolbar.setActiveFunction("FN29");XCTAssertEqual(last.state,.on)
+        let last=try XCTUnwrap(menu.items.last)
         menu.performActionForItem(at:menu.index(of:last));XCTAssertEqual(launched,["FN29"])
-        toolbar.setActiveFunction(nil);XCTAssertEqual(last.state,.off)
         toolbar.setFrameSize(NSSize(width:3000,height:34));toolbar.needsLayout=true;toolbar.layoutSubtreeIfNeeded()
         XCTAssertTrue(toolbar.overflowButton.isHidden);XCTAssertTrue(buttons.allSatisfy{!$0.isHidden})
         toolbar.setFunctions(functions);XCTAssertTrue(toolbar.subviews.contains{$0===buttons[0]})
@@ -126,64 +122,49 @@ import WebKit
         try JSONSerialization.data(withJSONObject:["commands":[command],"localSourceOrigins":[]]).write(to:cache)
         shell.reloadCatalog();XCTAssertNotNil(shortcut("NOTES"));XCTAssertTrue(shell.commandFocused)
         XCTAssertEqual(shell.command.stringValue,"DRQS A 42");XCTAssertEqual(shell.active?.id,invocation)
-        XCTAssertEqual(shell.functionToolbar.activeMnemonic,"SLOW")
+        XCTAssertTrue(shell.functionToolbar.isHidden);XCTAssertEqual(shell.functionChrome.mnemonic.stringValue,"SLOW")
         try JSONSerialization.data(withJSONObject:["commands":[],"localSourceOrigins":[]]).write(to:cache)
         shell.reloadCatalog();XCTAssertNil(shortcut("NOTES"));XCTAssertEqual(shell.active?.id,invocation)
     }
 
-    // REQ-SH-001/017: navigation shares the input row; no blank row separates toolbar and view.
-    func testNavigationControlsShareInputRowAndContentStartsBelowToolbar() async throws {
-        launch("SLOW 0 NAV");try await waitFor{self.shell.active?.phase == .interactive}
-        let base=try XCTUnwrap(shell.window.contentView);base.layoutSubtreeIfNeeded()
-        XCTAssertTrue(shell.backButton.superview===shell.commandFrame.superview)
-        let input=base.convert(shell.commandFrame.alignmentRect(forFrame:shell.commandFrame.frame),from:shell.commandFrame.superview)
-        let back=base.convert(shell.backButton.alignmentRect(forFrame:shell.backButton.frame),from:shell.backButton.superview)
-        XCTAssertEqual(input.midY,back.midY,accuracy:1);XCTAssertLessThan(back.maxX,input.minX)
-        let toolbar=shell.functionToolbar.convert(shell.functionToolbar.bounds,to:base)
-        let view=try XCTUnwrap(shell.web).convert(shell.web!.bounds,to:base)
-        XCTAssertEqual(view.maxY,toolbar.minY,accuracy:1)
-        _=try await js("document.querySelector('[data-slow-sequence]').click()")
-        try await waitFor{self.shell.active?.phase == .interactive && self.shell.active?.entryDepth==2}
-        XCTAssertFalse(shell.previousButton.isHidden);XCTAssertFalse(shell.nextButton.isHidden)
-        XCTAssertTrue(shell.previousButton.superview===shell.commandFrame.superview)
-        XCTAssertTrue(shell.siblingPosition.superview===shell.commandFrame.superview)
-        shell.backButton.performClick(nil)
-        try await waitFor{self.shell.active?.phase == .interactive && self.shell.active?.entryDepth==1}
-    }
-
-
-
-
 }
 
-// Geometry requires AppKit layout, but no function launch, rendering callback or foreground window.
+// These geometry assertions need AppKit layout, not function rendering.
 @MainActor final class ShellLayoutTests:XCTestCase {
-    // REQ-SH-001/017: preserve real spacing and shared rows across system button ornamentation.
-    func testNavigationAlignmentAndAdjacentContentAtSupportedWidths() throws {
+    // REQ-SH-001/017/018, REQ-NV-012: constant command width; no gap before content or the browser.
+    func testCommandAndControlRowAlignmentAtSupportedWidths() throws {
         let shell=Shell(backend:isolatedBackend());defer{shell.cancel();shell.collector.flush();shell.window.orderOut(nil);try? SDKRuntimeCache.queue.sync{try FileManager.default.removeItem(at:shell.backend.directory)}}
-        let base=try XCTUnwrap(shell.window.contentView)
+        let base=try XCTUnwrap(shell.window.contentView),chrome=shell.functionChrome
+        XCTAssertEqual(chrome.back.imagePosition,.imageOnly);XCTAssertNotNil(chrome.back.image)
+        XCTAssertEqual(chrome.back.accessibilityLabel(),"Back");XCTAssertEqual(chrome.back.toolTip,"Back · ⌘[")
         func alignment(_ view:NSView)->NSRect {base.convert(view.alignmentRect(forFrame:view.frame),from:view.superview)}
         for width:CGFloat in [930,1280] {
             shell.window.setContentSize(NSSize(width:width,height:850))
-            // Empty state with long error placeholder must still span the top row.
             shell.active=nil;shell.updateBackControl();shell.showCommandError("MISSING",message:"Update required: the local SDK runtime is unavailable or incompatible. Reinstall CommandCenter and its service.")
             base.layoutSubtreeIfNeeded()
-            XCTAssertEqual(alignment(shell.commandFrame).width,width-24,accuracy:2)
+            let idle=alignment(shell.commandFrame)
+            XCTAssertEqual(idle.width,width-24,accuracy:2)
+            XCTAssertEqual(chrome.frame.height,0,accuracy:1)
+            XCTAssertFalse(chrome.previous.isEnabled);XCTAssertFalse(chrome.next.isEnabled)
+            XCTAssertEqual(shell.content.frame.maxY,shell.functionToolbar.frame.minY,accuracy:1)
             shell.clearCommandError()
             for siblings in [false,true] {
                 let invocation=Invocation("SLOW","");invocation.phase = .interactive
                 if siblings{XCTAssertTrue(invocation.admitEntry("child",from:"root",depth:2,kind:"push"));invocation.phase = .interactive;invocation.siblingIndex=2;invocation.siblingCount=3}
+                invocation.setEntryContext(String(repeating:"Long context ",count:20))
                 shell.active=invocation;shell.updateBackControl();base.layoutSubtreeIfNeeded()
                 let input=alignment(shell.commandFrame),back=alignment(shell.backButton)
-                print("Compact row: width=\(width), siblings=\(siblings), Back frame=\(shell.backButton.frame), Back alignment=\(back), input alignment=\(input)")
-                XCTAssertEqual(input.midY,back.midY,accuracy:1)
-                let controls:[NSView]=siblings ? [shell.backButton,shell.previousButton,shell.nextButton,shell.siblingPosition,shell.commandFrame] : [shell.backButton,shell.commandFrame]
-                for (left,right) in zip(controls,controls.dropFirst()) {
-                    XCTAssertTrue(left.superview===right.superview)
-                    XCTAssertLessThan(alignment(left).maxX,alignment(right).minX,"Alignment rectangles must remain separated")
+                XCTAssertEqual(input.minX,idle.minX,accuracy:1);XCTAssertEqual(input.width,idle.width,accuracy:1)
+                XCTAssertLessThan(back.midY,input.midY);XCTAssertEqual(back.midY,chrome.frame.midY,accuracy:1)
+                XCTAssertLessThan(back.maxX,alignment(chrome.mnemonic).minX)
+                XCTAssertEqual(shell.functionToolbar.frame.height,0,accuracy:1)
+                XCTAssertEqual(shell.content.frame.maxY,chrome.frame.minY,accuracy:1)
+                XCTAssertEqual(shell.browserPanel.frame.maxY,chrome.frame.minY,accuracy:1)
+                XCTAssertEqual(shell.browserDivider.frame.maxY,chrome.frame.minY,accuracy:1)
+                if siblings {
+                    XCTAssertLessThan(alignment(chrome.previous).maxX,alignment(chrome.position).minX)
+                    XCTAssertLessThan(alignment(chrome.position).maxX,alignment(chrome.next).minX)
                 }
-                XCTAssertGreaterThanOrEqual(input.width,240)
-                XCTAssertEqual(shell.content.frame.maxY,shell.functionToolbar.frame.minY,accuracy:1)
             }
         }
     }

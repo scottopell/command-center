@@ -144,7 +144,7 @@ These checks use fixture functions, not private packs or owner records. The [SDK
 | Bounds and direct launch | No wrapping or paging; first/last controls disable appropriately. A direct detail launch has no collection controls. | REQ-NV-010, REQ-NV-011 |
 | Ordinary navigation | A normal push/replace from a sequence detail does not inherit sequence context. Back from a pushed child can reveal its retained parent sequence normally. | REQ-NV-012 |
 | Loading and failure | Repeated keys/presses cannot queue movement. Missing record fails with Back available; no automatic skip occurs. | REQ-NV-011, REQ-NV-012 |
-| Editing and command focus | Cmd-Option-Up/Down leave editable fields and command input alone. Pointer/menu controls and keyboard movement use one framework operation. | REQ-NV-012 |
+| Controls and shortcuts | A sequence detail shows native Previous/Next and its loaded position alongside Back, outside scrolling content. Cmd-Option-Up/Down leave editable fields and command input alone. Pointer, menu and keyboard movement use one framework operation. | REQ-NV-012 |
 | Descriptor guardrails | Invalid destination params, duplicate/missing keys, non-JSON and excessive descriptors are refused before navigation. | REQ-NV-010 |
 | Auto-copy selection | Real WebKit pointer and keyboard selections copy exact plain text. Empty, editable, covered, stale and purely programmatic selections do not replace clipboard content. | REQ-SH-016 |
 | Clipboard failure | Oversized UTF-8 text and native write failure show visible feedback; no worker receives selection text and no history is retained. | REQ-SH-016 |
@@ -175,15 +175,16 @@ These checks use fixture functions, not private packs or owner records. The [SDK
 | Frame checkpoint | Withhold the animation-frame callback beyond 100 ms. No timer may acknowledge readiness. Release the callback and verify the separately queued acknowledgment. Hidden views may wait until rendering resumes. | REQ-ST-001 |
 | Collector bounds | Repeated updates use one trace identity; terminal outcomes attach to it. Local reader bounds malformed/oversize files and supports offline CLI history. | REQ-ST-003, REQ-ST-004 |
 
-## Function toolbar
+## Function launcher and control row
 
 | Scenario | Required observation | Requirements |
 | --- | --- | --- |
-| Visible shortcuts | The row below the function input lists installed mnemonics in catalog order with title tooltips; pack management occupies its right edge. | REQ-SH-017 |
-| Bare fresh launch | With SLOW running and a different draft command in the input, click SLOW. A new invocation starts with no tail, displays SLOW in the input, discards the old form draft, and receives fresh buffered input. | REQ-SH-002, REQ-SH-005, REQ-SH-017 |
-| Active highlight | Editing the input does not move the current-function highlight. Switching functions moves it; cancellation clears it. | REQ-SH-017 |
-| Overflow | Narrow the row. Every shortcut remains present either as a button or a More item, in the same order. Activating an overflow item launches once. Widening the row restores the shortcuts. | REQ-SH-017 |
-| Installed catalog changes | Apply an independent pack; its shortcuts appear. Refreshing added/removed catalog entries preserves the open invocation, input draft and keyboard focus. | REQ-PK-007, REQ-SH-017 |
+| Idle launcher | With no active function, the row below the input lists installed mnemonics in catalog order with title tooltips. Manage Packs is at the right edge. | REQ-SH-017 |
+| Bare launch and cancellation | With an unsubmitted command draft, click SLOW in the launcher. SLOW launches without a tail and receives buffered function input. The launcher stays hidden during loading, error and command focus; cancel restores it. Manage Functions remains in the app menu. | REQ-SH-002, REQ-SH-005, REQ-SH-017 |
+| Overflow | Narrow the launcher. Every shortcut remains present either as a button or a More item, in the same order. Activating an overflow item launches once. Widening the row restores the shortcuts. | REQ-SH-017 |
+| Installed catalog changes | Refreshing added or removed catalog entries preserves the open invocation, input draft and keyboard focus. When the launcher next appears, it shows the updated catalog. | REQ-PK-007, REQ-SH-017 |
+| Compact layout | At each supported width, the input is the same width at home, at a function root and during sibling browsing. The native row begins with an icon-only Back chevron with an accessible name and shortcut tooltip. Function content and the side-panel browser start at the row's lower edge. | REQ-SH-001, REQ-SH-018 |
+| Retained context | STRAG shows its catalog identity and list context. Open detail and scroll: native identity and Back remain visible, independent of content actions. Pointer Back from command focus preserves the draft and restores function input and list context; messages from covered, retired or earlier displays do not overwrite it. SLOW NAV updates context and loaded position on sibling replacement. | REQ-SH-018, REQ-NV-007, REQ-NV-012 |
 
 ## Host runtime compatibility
 

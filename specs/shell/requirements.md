@@ -9,7 +9,7 @@ As the human operator, I need a predictable keyboard-driven command-center so th
 ### REQ-SH-001: Use one consistent command-center window
 
 THE SYSTEM SHALL present one command-center window with a top row containing the command input and its inline autocomplete button, one function content area, and empty, loading, and error states.
-THE SYSTEM SHALL place Back and available Previous/Next controls alongside the function input, with function content beginning immediately below the function toolbar and no separate navigation row.
+THE SYSTEM SHALL reserve the full top row for the function input and its inline autocomplete control, independent of command length and Back availability. WHILE a function is active, THE SYSTEM SHALL place an icon-only Back chevron at the leading edge of the compact control row directly below the input. Back SHALL expose its name through accessibility and its shortcut through a tooltip. Function content and the side-panel browser SHALL begin immediately below the launcher or control row.
 THE SYSTEM SHALL use compact typography, dark surfaces, amber content accents, and orange command text, caret, and focus cues.
 THE SYSTEM SHALL normalize committed command input to uppercase, including pasted commands.
 THE SYSTEM SHALL provide horizontal padding and vertically center entered text and inline error feedback within the command input.
@@ -176,9 +176,18 @@ IF that invocation is retired first, THE SYSTEM SHALL discard the unexecuted act
 
 ### REQ-SH-017: Launch from a visible function toolbar
 
-THE SYSTEM SHALL provide a compact function toolbar below the function input, with a shortcut for every installed function in catalog order. Each shortcut SHALL show its mnemonic and expose its full title through a tooltip and accessible label. Shortcuts that do not fit SHALL remain available through an overflow menu.
-WHEN the operator activates a shortcut, THE SYSTEM SHALL immediately execute that function's bare mnemonic through ordinary command admission, without inheriting arguments or a draft command. Selecting the running function SHALL start a fresh invocation.
-THE SYSTEM SHALL highlight the currently running function independently of command editing and clear that highlight on cancellation. Catalog changes SHALL update the available shortcuts without changing command text, focus or the current invocation.
-THE SYSTEM SHALL provide pack management separately from the function shortcuts at the toolbar's right edge. Autocomplete and command tails SHALL remain available through the function input.
+WHEN no function is active, THE SYSTEM SHALL provide a compact function launcher below the function input, with a shortcut for every installed function in catalog order. Each shortcut SHALL show its mnemonic and expose its full title through a tooltip and accessible label. Shortcuts that do not fit SHALL remain available through an overflow menu.
+WHEN the operator activates a shortcut, THE SYSTEM SHALL immediately execute that function's bare mnemonic through ordinary command admission, without inheriting arguments or a draft command.
+THE SYSTEM SHALL hide the launcher throughout an active invocation, including command focus, loading and failure, and restore it after cancellation. Catalog changes SHALL update available shortcuts without changing command text, focus or the current invocation.
+THE SYSTEM SHALL provide pack management separately at the launcher's right edge and through the application menu while a function is active. Autocomplete and command tails SHALL remain available through the function input.
 
 **Rationale:** Functions should be discoverable and launchable without opening autocomplete or memorizing mnemonics.
+
+---
+
+### REQ-SH-018: Keep function identity and browsing in a compact control row
+
+WHILE a function is active, THE SYSTEM SHALL show its mnemonic, catalog title, optional screen context and applicable sibling controls in the native control row outside scrolling content. WHEN retained Back reveals an entry, THE SYSTEM SHALL restore that entry's context. THE SYSTEM SHALL ignore context publications from other entries, covered documents or earlier displays of the same entry.
+WHILE a function is loading or failed, THE SYSTEM SHALL retain its mnemonic and title without enabling sibling movement. Functions may publish up to 240 Unicode code points of plain-text context through the SDK; this SHALL NOT change readiness or input ownership. Function actions SHALL remain in function content.
+
+**Rationale:** Operators can identify the current function and screen without losing access to Back or sibling navigation when scrolling.
