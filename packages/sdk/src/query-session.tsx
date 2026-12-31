@@ -136,8 +136,41 @@ export class WorkerMutationHandle<I,O> {
 
 const SessionContext=createContext<InvocationQueries|null>(null);
 const EntryContext=createContext<{entryId:string;onQueryCommit?:()=>void}|null>(null);
+type MountedRead={key:string|null;canRefresh:()=>boolean;refresh:()=>Promise<unknown>};
+
+// One visible presentation owns these registrations. A blocked declaration is
+// still mounted, even when an invalid input has no observer or cache key.
+export class MountedReads {
+  private reads=new Set<MountedRead>();
+  private revision=0;
+  private pending=false;
+  constructor(private client:QueryClient,private notify:()=>void){}
+  changed=()=>{this.revision++;this.notify();};
+  observe(read:MountedRead){
+    this.reads.add(read);this.changed();
+    return ()=>{this.reads.delete(read);this.changed();};
+  }
+  state(){
+    const busy=this.pending||[...this.reads].some(({key})=>key!==null&&this.client.getQueryCache().get(key)?.state.fetchStatus==='fetching');
+    const available=this.reads.size>0;
+    return {revision:this.revision,available,busy,allowed:available&&!busy&&[...this.reads].every(read=>read.key!==null&&read.canRefresh())};
+  }
+  refresh(revision:number){
+    const state=this.state();
+    if(!state.allowed||state.revision!==revision)return false;
+    const unique=new Map([...this.reads].map(read=>[read.key,read]));
+    this.pending=true;this.changed();
+    // Each read keeps its normal result/error state; a failed sibling must not
+    // finish the batch early or discard another read's successful result.
+    void Promise.allSettled([...unique.values()].map(read=>read.refresh())).then(()=>{
+      this.pending=false;this.changed();
+    });
+    return true;
+  }
+}
+
 // Private to the mounted runtime. The public query providers remain usable without a host.
-export interface EntryPresentation {isCurrent():boolean;canAct():boolean}
+export interface EntryPresentation {isCurrent():boolean;canAct():boolean;mountedReads?:MountedReads}
 export const EntryPresentationContext=createContext<EntryPresentation|null>(null);
 export function InvocationQueryProvider({session,children}:{session:InvocationQueries;children:React.ReactNode}) {
   return <SessionContext.Provider value={session}><QueryClientProvider client={session.queryClient}>{children}</QueryClientProvider></SessionContext.Provider>;
@@ -169,7 +202,7 @@ function withRefetch<T>(result:UseQueryResult<T,Error>,refetch:UseQueryResult<T,
   return new Proxy(result,{get:(target,key)=>key==='refetch'?refetch:Reflect.get(target,key)});
 }
 // Retry belongs to the committed key, not the observer's last passive update.
-export function useOperationQuery<C extends WorkerContract,K extends ReadOperation<C>>(worker:C,op:K,getInput:()=>OperationInput<C,K>) {
+export function useOperationQuery<C extends WorkerContract,K extends ReadOperation<C>>(worker:C,op:K,getInput:()=>OperationInput<C,K>,draft?:{isCurrent:()=>boolean;subscribe:(listener:()=>void)=>()=>void}) {
   const {session,entryId,onQueryCommit,presentation}=useScope();
   const read=session[readOperation](entryId,worker,op);
   let options:ReturnType<typeof read.options>|undefined,inputError:Error|null=null;
@@ -185,6 +218,14 @@ export function useOperationQuery<C extends WorkerContract,K extends ReadOperati
   const selection=useMemo(()=>key===null?null:{scope,key},[scope,key]);
   const committed=useRef<typeof selection>(null);
   useLayoutEffect(()=>{committed.current=selection;return()=>{committed.current=null;};},[selection]);
+  const mounted=presentation?.mountedReads,subscribeDraft=draft?.subscribe,draftIsCurrent=draft?.isCurrent;
+  useLayoutEffect(()=>{
+    if(!mounted)return;
+    const release=mounted.observe({key,canRefresh:()=>draftIsCurrent?.()??true,
+      refresh:()=>options?session.queryClient.fetchQuery(options):Promise.resolve()});
+    const unsubscribe=subscribeDraft?.(mounted.changed);
+    return ()=>{unsubscribe?.();release();};
+  },[mounted,key,session,subscribeDraft,draftIsCurrent]);
   const isCurrent=()=>selection!==null&&session.live&&committed.current===selection&&(presentation?.isCurrent()??true);
   const refetch=()=>options&&isCurrent()
     ? session.queryClient.fetchQuery(options).catch(()=>{})

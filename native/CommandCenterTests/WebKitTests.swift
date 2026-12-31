@@ -77,6 +77,7 @@ import WebKit
         try await waitJS("!!document.querySelector('[name=comment]') && document.querySelector('form.update > button')?.disabled === false")
         try await waitFor({self.shell.web != nil && self.shell.active?.phase == .interactive})
         try await assertJS("window.bad===undefined",true)
+        XCTAssertTrue(shell.functionChrome.refresh.isHidden);XCTAssertFalse(shell.functionChrome.refresh.isEnabled)
         _=try await js("document.querySelector('[name=comment]').value='draft comment';document.querySelector('.section-heading button').click()")
         try await Task.sleep(nanoseconds:150_000_000)
         try await assertJS("document.querySelector('[name=comment]').value","draft comment")
@@ -88,15 +89,86 @@ import WebKit
     func testReadOnlyHOSTAndUndeliverableText() async throws {
         try await readyService();launch("HOST");try await waitFor({self.shell.active?.phase == .interactive},seconds:15)
         try await assertJS("document.activeElement.classList.contains('host')",true)
+        XCTAssertTrue(shell.functionChrome.refresh.isHidden);XCTAssertFalse(shell.functionChrome.refresh.isEnabled)
         for _ in 0..<500 {if (try await js("!!document.querySelector('.service-layout .link')") as? Bool)==true{break};try await Task.sleep(nanoseconds:20_000_000)}
-        _=try await js("document.querySelector('.service-layout .link').click();document.querySelector('.function-header button').focus();document.querySelector('.function-header button').click()")
+        _=try await js("document.querySelector('.service-layout .link').click();document.querySelector('.function-actions button').focus();document.querySelector('.function-actions button').click()")
         var refreshed=false
         for _ in 0..<500 {refreshed=(try await js("document.querySelector('.host').getAttribute('aria-busy')==='false'") as? Bool)==true;if refreshed{break};try await Task.sleep(nanoseconds:20_000_000)}
         XCTAssertTrue(refreshed)
         try await assertJS("document.querySelectorAll('.service-layout tr.selected').length",1)
-        try await assertJS("document.activeElement===document.querySelector('.function-header button')",true)
+        try await assertJS("document.activeElement===document.querySelector('.function-actions button')",true)
         launch("HOST");shell.append("undeliverable");try await waitFor({self.shell.active?.phase == .error},seconds:15)
         XCTAssertTrue(shell.overlay.stringValue.contains("Queued text"))
+    }
+
+    // REQ-SH-018, REQ-NV-003/007: actual STRAG list, detail and pointer Back, in the same document.
+    func testSTRAGControlRowShowsAndRestoresEntryContext() async throws {
+        try await readyService()
+        let history=shell.collector.directory,id="fixture-transition"
+        try FileManager.default.createDirectory(at:history,withIntermediateDirectories:true)
+        var record:[String:Any]=["id":id,"mnemonic":"HOST","packId":"cc.system","functionId":"host","revision":"fixture","command":"HOST","kind":"launch","startedAt":ISO8601DateFormatter().string(from:Date()),"elapsedMs":700,"straggler":true,"sloEligible":true,"outcome":"ready","phases":[:],"operations":[],"context":[:]]
+        let fixture=history.appendingPathComponent(id+".json")
+        try JSONSerialization.data(withJSONObject:record).write(to:fixture,options:.atomic)
+        launch("STRAG");let invocation=try XCTUnwrap(shell.active),view=try XCTUnwrap(shell.web),rootToken=invocation.transitionToken
+        let chrome=shell.functionChrome
+        let row="[data-nav-item=fixture-transition] button"
+        try await waitJS("!!document.querySelector('\(row)')")
+        try await waitFor{invocation.phase == .interactive && chrome.context.stringValue=="Local history"}
+        XCTAssertEqual(chrome.mnemonic.stringValue,"STRAG");XCTAssertEqual(chrome.title.stringValue,invocation.contracts["STRAG"]?.title)
+        XCTAssertFalse(chrome.back.isEnabled);XCTAssertTrue(chrome.next.isHiddenOrHasHiddenAncestor)
+        try await waitFor{chrome.refresh.isEnabled}
+        try await assertJS("new URLSearchParams(location.search).get('screenRefresh')","1")
+        try await assertJS("!document.querySelector('.function-actions button')",true)
+        _=try await js("""
+            window.refreshCalls=[];window.refreshFocus=document.activeElement;
+            {const refresh=window.commandCenterHost.refresh;
+             window.commandCenterHost.refresh=(...args)=>{window.refreshCalls.push(args);return refresh(...args);};}
+            true
+            """)
+        let grant=try XCTUnwrap(invocation.refreshState.requestToken),firstResponder=shell.window.firstResponder
+        shell.command.stringValue="STRAG DRAFT"
+        record["elapsedMs"]=800
+        try JSONSerialization.data(withJSONObject:record).write(to:fixture,options:.atomic)
+        chrome.refresh.performClick(nil);shell.refreshScreen()
+        try await waitJS("document.querySelector('[data-nav-item=fixture-transition]').textContent.includes('800 ms')")
+        try await waitFor{chrome.refresh.isEnabled}
+        try await assertJS("JSON.stringify(window.refreshCalls)","[[\"root\",\"\(rootToken)\",\(grant)]]")
+        try await assertJS("document.activeElement===window.refreshFocus",true)
+        XCTAssertTrue(shell.window.firstResponder===firstResponder);XCTAssertEqual(shell.command.stringValue,"STRAG DRAFT")
+        XCTAssertTrue(shell.active===invocation);XCTAssertTrue(shell.web===view)
+        _=try await js("document.querySelector('\(row)').focus();document.querySelector('\(row)').click()")
+        try await waitFor{invocation.phase == .interactive && chrome.context.stringValue=="Transition detail"}
+        XCTAssertTrue(chrome.back.isEnabled);XCTAssertTrue(shell.web===view)
+        let child=invocation.entryID,childToken=invocation.transitionToken
+        shell.message(["kind":"chrome","entryId":"root","transitionToken":rootToken,"context":"Covered"],generation:invocation.id)
+        XCTAssertEqual(chrome.context.stringValue,"Transition detail")
+        shell.focusCommand();shell.command.stringValue="STRAG DRAFT"
+        chrome.back.performClick(nil)
+        try await waitFor{invocation.entryID=="root" && invocation.phase == .interactive && chrome.context.stringValue=="Local history"}
+        XCTAssertFalse(shell.commandFocused);XCTAssertEqual(shell.command.stringValue,"STRAG DRAFT")
+        XCTAssertTrue(shell.web===view);XCTAssertFalse(chrome.back.isEnabled)
+        shell.message(["kind":"chrome","entryId":child,"transitionToken":childToken,"context":"Retired"],generation:invocation.id)
+        shell.message(["kind":"chrome","entryId":"root","transitionToken":rootToken,"context":"Old display"],generation:invocation.id)
+        shell.message(["kind":"chrome","entryId":"root","context":"Missing token"],generation:invocation.id)
+        shell.message(["kind":"chrome","entryId":"root","transitionToken":invocation.transitionToken,"context":String(repeating:"a",count:241)],generation:invocation.id)
+        XCTAssertEqual(chrome.context.stringValue,"Local history")
+    }
+
+    func testRefreshBridgeFailureWaitsForAFreshGrant() async throws {
+        try await readyService();launch("STRAG")
+        let invocation=try XCTUnwrap(shell.active),button=shell.functionChrome.refresh
+        try await waitFor{button.isEnabled}
+        for (body,status) in [("return false","Refresh is no longer available for this screen."),("throw new Error('fixture failure')","fixture failure")] {
+            let grant=try XCTUnwrap(invocation.refreshState.requestToken)
+            _=try await js("window.commandCenterHost.refresh=()=>{\(body)};true")
+            shell.refreshScreen()
+            try await waitFor{self.shell.status.stringValue.contains(status)}
+            XCTAssertFalse(button.isHidden);XCTAssertFalse(button.isEnabled);XCTAssertEqual(button.title,"Refresh")
+            shell.message(["kind":"refreshState","entryId":invocation.entryID,"transitionToken":invocation.transitionToken,"available":true,"busy":false,"requestToken":grant],generation:invocation.id)
+            XCTAssertFalse(button.isEnabled)
+            shell.focusCommand();shell.resumeFunction()
+            try await waitFor{button.isEnabled}
+        }
     }
 
     func testAcceptedMutationSurvivesRetirementAndLateBridgeIsRefused() async throws {

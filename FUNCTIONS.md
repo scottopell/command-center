@@ -77,7 +77,7 @@ To inspect a Phoenix tool's input schema before authoring a pack, see [Phoenix t
 
 ## Shared data queries and filters
 
-Declare reads at module scope with `defineQuery` and call `useDataQuery` in the view. Regular and filtered queries share the validated worker inputs, invocation cache, cancellation, Back revalidation and mutation invalidation used by `useWorkerQuery`. Keep `useWorkerQuery` for existing views or when you need lower-level composition. Neither API gives authors separate cache or transport policy.
+Declare reads at module scope with `defineQuery` and call `useDataQuery` in the view. Regular and filtered queries share the validated worker inputs, invocation cache, cancellation, Back revalidation and mutation invalidation used by `useWorkerQuery`. Keep `useWorkerQuery` for existing views or when you need lower-level composition. Neither API gives authors separate cache or transport policy. A function that opts into `refresh: 'mounted-reads'` gives the native Refresh control its current screen’s `useDataQuery` reads. Direct `useWorkerQuery` reads are not included.
 
 ```tsx
 import {defineQuery, useDataQuery, QueryContent, FilterBar, text, choice} from '@command-center/sdk/queries';
@@ -125,6 +125,8 @@ DDSQL is Datadog's SQL dialect for querying Datadog data. The client uses only i
 Listing, metrics and DDSQL share one 20-second budget from worker invocation admission, including queueing, authentication, requests and polling. The host submits the query once and follows Datadog's opaque continuation tokens; it does not retry failures. Timeouts and invocation cancellation stop local work, but do not guarantee that Datadog stops a submitted query.
 
 ## Navigation and source links
+
+The native control row already shows the mnemonic and catalog title. Use `<FunctionHeader context="Queue" />` from `@command-center/sdk` for short screen context. Existing function actions can be children of `FunctionHeader`; they stay in the document. Context does not affect input or readiness.
 
 Declare child screens with `defineScreen({params: schema, View})`, group them with `defineScreens`, and pass that registry in the function definition. `useNavigation(screens)` provides typed push, replace and pushSequence. The framework owns Back, a maximum depth of four, retained covered screens, primary scroll/focus restoration, and sibling Previous/Next replacement. Use `data-nav-item` for stable row identity. There is no app-specific back handler or per-sibling draft restoration.
 

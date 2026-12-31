@@ -26,6 +26,12 @@ struct EntryTransition: Equatable {
     let token: String
 }
 
+struct ScreenRefreshState {
+    var available=false
+    var busy=false
+    var requestToken:Int?
+}
+
 final class Invocation {
     let id = UUID().uuidString
     let mnemonic: String
@@ -46,13 +52,34 @@ final class Invocation {
     private(set) var navigationHandshake: NavigationHandshake?
     var focused = false
     var pending = PendingText()
+    private var entryContexts=[String:String]()
+    var entryContext:String {entryContexts[entryID] ?? ""}
+    func setEntryContext(_ context:String) {entryContexts[entryID]=context}
+    private(set) var refreshState=ScreenRefreshState()
+    private(set) var latestRefreshRequestToken=0
+    var canRefresh:Bool {allowsMutation && refreshState.requestToken != nil}
+    func setRefreshState(_ state:ScreenRefreshState) {
+        if let token=state.requestToken {
+            // Grants increase for the lifetime of the document, including Back and reveal.
+            guard token>latestRefreshRequestToken else{return}
+            latestRefreshRequestToken=token
+        }
+        refreshState=state
+        if !ownsInput {revokeRefreshGrant()}
+    }
+    func revokeRefreshGrant() {refreshState.requestToken=nil}
+    func consumeRefreshGrant() -> Int? {
+        guard canRefresh,let token=refreshState.requestToken else{return nil}
+        revokeRefreshGrant()
+        return token
+    }
     var siblingIndex = 0, siblingCount = 0
     private(set) var entryStack = ["root"]
     var entryID: String { entryStack.last! }
     var entryDepth: Int { entryStack.count }
     var transition: EntryTransition { EntryTransition(generation:id,entry:entryID,token:transitionToken) }
     init(_ mnemonic: String, _ tail: String, commandText:String? = nil,started:Double=ProcessInfo.processInfo.systemUptime,commands:[FunctionCatalog.Command]=[],supportsRetainedNavigation:Bool=false) { self.contracts=Dictionary(uniqueKeysWithValues:commands.map{($0.mnemonic,$0)}); self.mnemonic = mnemonic; self.tail = tail;self.started=started;self.commandText=commandText ?? (mnemonic + (tail.isEmpty ? "" : " " + tail));self.supportsRetainedNavigation=supportsRetainedNavigation }
-    func retire() { measurement?.finish("canceled");phase = .retired; ownsInput = false; pending = PendingText();navigationHandshake=nil }
+    func retire() { measurement?.finish("canceled");phase = .retired; ownsInput = false; pending = PendingText();navigationHandshake=nil;refreshState=ScreenRefreshState() }
     var allowsMutation: Bool { phase == .interactive && ownsInput && navigationHandshake == nil }
     var canCaptureInput: Bool {
         guard ownsInput else{return false}
@@ -91,12 +118,14 @@ final class Invocation {
     }
     func didFail(documentAlive:Bool) {
         phase = .error;inFlight=false;viewReady=false;focused=false;pending=PendingText()
+        refreshState=ScreenRefreshState()
         // A live child can fail between native requesting Back and receiving the
         // SDK's Back admission message. The pop still belongs to that request.
         if !documentAlive || navigationHandshake?.kind != .back{navigationHandshake=nil}
     }
     private func prepareTransition(_ token:String) {
         transitionToken=token
+        refreshState=ScreenRefreshState()
         phase = .resolving;viewReady=false;inFlight=false;focused=false;pending=PendingText();navigationHandshake=nil
     }
     // REQ-NV-002/006/007: admission replaces UI/capture authority before JS loads.
@@ -110,11 +139,13 @@ final class Invocation {
             entryStack.append(id)
         case "replace":
             guard allowsMutation, depth == entryDepth, !entryStack.contains(id) else{return false}
+            entryContexts.removeValue(forKey:entryID)
             entryStack[entryStack.count - 1] = id
         case "back":
             // Old SDKs post Back but return undefined. There is no separate acknowledgment.
             guard !supportsRetainedNavigation || navigationHandshake?.kind == .back else{return false}
             guard entryDepth > 1, depth == entryDepth - 1, entryStack[entryStack.count - 2] == id else{return false}
+            entryContexts.removeValue(forKey:entryID)
             entryStack.removeLast()
         default: return false
         }

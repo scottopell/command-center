@@ -7,7 +7,13 @@ async function expectText(locator,text) {
 
 export async function checkQueryViews({launch,hold,rpc,messages,requests}) {
   const firstRead=hold(r=>r.operation==='list');
-  const first=await launch(),{page}=first;
+  const first=await launch('',{screenRefresh:true}),{page}=first;
+  const refreshState=()=>messages.findLast(m=>m.kind==='refreshState');
+  const refreshReady=async(after=0)=>until(()=>{
+    const state=refreshState();
+    return state?.entryId==='root'&&state.requestToken>after?state:null;
+  },'root Refresh token');
+  const refresh=({entryId,transitionToken,requestToken})=>first.host('refresh',entryId,transitionToken,requestToken);
   const list=page.getByRole('region',{name:'Fixture list'}),sibling=page.getByRole('region',{name:'Independent fixture'});
   const search=page.getByRole('searchbox',{name:'Search rows'}),scope=page.getByLabel('Scope'),closed=page.getByRole('checkbox',{name:'Include closed'});
   const range=page.getByLabel('Time range'),content=list.locator('.cc-query-content');
@@ -93,12 +99,27 @@ export async function checkQueryViews({launch,hold,rpc,messages,requests}) {
   await loaded('default / open / open-only / 7d / page 2',2);
   console.log('PASS retained prior page is visible but inert to hit testing, pointer, Tab, focus and accessibility; Back re-admits the same root and refreshes its selected page');
 
+  const beforeComposition=await refreshReady(),callsBeforeComposition=requests.length;
+  await search.focus();
+  assert.equal(await search.evaluate((input,{entryId,transitionToken,requestToken})=>{
+    input.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+    return window.commandCenterHost.refresh(entryId,transitionToken,requestToken);
+  },beforeComposition),false,'composition blocks a queued Refresh before any text changes');
+  await until(()=>refreshState()?.requestToken===null,'composition disables Refresh');
+  await search.blur();
+  const beforeDraft=await refreshReady(beforeComposition.requestToken),callsBeforeDraft=requests.length;
+  assert.equal(await refresh(beforeComposition),false,'cancelled composition cannot revive the previous token');
+  assert.equal(callsBeforeDraft,callsBeforeComposition,'composition and cancellation do not force reads');
+
   // Freeze only the typing test so timing assertions do not depend on CPU load. Real frame readiness and physical inert checks above use the browser clock.
   await page.clock.install();
   await page.clock.pauseAt(Date.now()+1000);
   const count=()=>requests.filter(request=>request.operation==='list').length;
   const beforeTyping=count(),typed=hold(r=>r.operation==='list'&&r.input.search==='needle');
   await search.fill('need');
+  assert.equal(await refresh(beforeDraft),false,'pending text must reject the old Refresh token');
+  await until(()=>refreshState()?.requestToken===null,'pending draft disables Refresh');
+  assert.equal(requests.length,callsBeforeDraft,'pending text does not force any read');
   assert.equal(await search.inputValue(),'need');
   await list.getByText(/Waiting for typing to finish.*Previous results are shown/).waitFor();
   assert(await content.evaluate(block=>block.inert));
@@ -112,6 +133,15 @@ export async function checkQueryViews({launch,hold,rpc,messages,requests}) {
   typed.release();
   await page.clock.resume();
   await loaded('needle / open / open-only / 7d / page 1');
+  const deduped=await refreshReady(beforeDraft.requestToken),callsBeforeBatch=requests.length;
+  const sameList=hold(r=>r.operation==='list'),sameSibling=hold(r=>r.operation==='independent');
+  assert.equal(await refresh(deduped),true);
+  assert.deepEqual((await sameList.received()).input,(await typed.received()).input);
+  assert.deepEqual((await sameSibling.received()).input,{key:'first'});
+  sameList.release();sameSibling.release();
+  await refreshReady(deduped.requestToken);
+  assert.deepEqual(requests.slice(callsBeforeBatch).map(r=>r.operation).sort(),['independent','list']);
+  console.log('PASS Refresh blocks composing and pending drafts and batches unique mounted read keys');
 
   await page.clock.pauseAt(await page.evaluate(()=>Date.now()+1000));
   const joint=hold(r=>r.operation==='list'&&r.input.search==='joint');

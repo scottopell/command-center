@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { defineFunction, Link } from '../../packages/sdk/src/framework.tsx';
+import { defineFunction, FunctionHeader, Link } from '../../packages/sdk/src/framework.tsx';
 
 function normalizeUrl(raw: string): string {
   const trimmed = raw.trim();
@@ -25,10 +25,7 @@ function LinkView({ initialUrl }: { initialUrl: string }) {
 
   return (
     <div className="function">
-      <header className="function-header">
-        <strong>LINK</strong>
-        <span>Open links in the in-app side-panel browser · ⌘-click opens externally</span>
-      </header>
+      <FunctionHeader context="Link scratchpad"/>
       <main>
         <form
           className="editor"

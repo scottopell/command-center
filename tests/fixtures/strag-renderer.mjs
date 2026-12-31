@@ -96,6 +96,13 @@ export async function checkStrag({launch,hold,messages,requests,data}) {
   const readCatalog=()=>hold(r=>r.operation==='functions');
   const initialList=readList(),initialCatalog=readCatalog(),started=Date.now();
   const first=await launch(),{page}=first;
+  const contextMessages=()=>messages.filter(m=>m.kind==='chrome'&&m.invocation===first.id);
+  const expectContext=(entryId,context)=>{
+    const ready=messages.findLast(m=>m.kind==='viewReady'&&m.invocation===first.id&&m.entryId===entryId);
+    const latest=contextMessages().at(-1);
+    assert.deepEqual([latest.entryId,latest.transitionToken,latest.context],[entryId,ready.transitionToken,context]);
+  };
+  expectContext('root','Local history');
   const root=page.locator('[data-entry-id="root"]'),content=root.locator('.cc-query-content');
   const filters=root.getByRole('group',{name:'Transition filters'});
   const range=filters.getByLabel('Time range'),fn=filters.locator('select[data-initial-focus]'),show=filters.getByLabel('Show');
@@ -226,6 +233,7 @@ export async function checkStrag({launch,hold,messages,requests,data}) {
   const detail=hold(r=>r.operation==='get');
   await rowButton('new').click();
   await first.waitReady('entry-1');
+  expectContext('entry-1','Transition detail');
   const get=await detail.received();
   assert.deepEqual(get.input,{id:'new'});
   assert.equal(get.reply.ok,true);
@@ -268,6 +276,9 @@ export async function checkStrag({launch,hold,messages,requests,data}) {
   const back=readList();
   await first.host('back');
   await first.waitReady('root');
+  expectContext('root','Local history');
+  assert.notEqual(contextMessages().at(0).transitionToken,contextMessages().at(-1).transitionToken);
+  assert.deepEqual(contextMessages().map(m=>m.context),['Local history','Transition detail','Local history']);
   const restored=await back.received();
   assert.equal(restored.entryId,'root');
   assert.deepEqual(result(restored,['new','host','fast','old','old-upper']),monthly);
@@ -312,7 +323,7 @@ export async function checkStrag({launch,hold,messages,requests,data}) {
   reset.release();
   await live(['new','host']);
   await defaults();
-  console.log('PASS real detail read, Back preserves filters, Reset restores all defaults');
+  console.log('PASS packaged STRAG publishes list and detail context; Back restores context and filters; Reset restores defaults');
 
   const reopened=hold(r=>r.operation==='get');
   await rowButton('new').click();

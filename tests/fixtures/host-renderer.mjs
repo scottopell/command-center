@@ -44,7 +44,7 @@ async function checkHost({launch,hold,requests}) {
   const firstCheck='2026-01-01T12:00:05Z',staleCheck='2026-01-01T12:01:05Z',failedCheck='2026-01-01T12:01:35Z',recoveredCheck='2026-01-01T12:02:05Z';
   const localTime=iso=>page.evaluate(time=>new Date(time).toLocaleString(),iso);
   const assertTimes=async(observation,check)=>assert.equal(await checked(),`${await localTime(observation)} · Checked ${await localTime(check)}`);
-  const filter=root.getByRole('textbox',{name:'Filter'}),refresh=root.locator('header button');
+  const filter=root.getByRole('textbox',{name:'Filter'}),refresh=root.locator('.function-actions button');
   const findBar=root.locator('.host-find'),find=findBar.getByRole('textbox',{name:'Find observations'});
   const previous=findBar.getByRole('button',{name:'Previous match'}),nextMatch=findBar.getByRole('button',{name:'Next match'});
   const marks=content.locator('mark'),current=marks.and(content.locator('.host-find-current'));

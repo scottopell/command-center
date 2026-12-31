@@ -1,7 +1,7 @@
 import {drqsContract} from '../../packages/contracts/src/builtins.ts';
 import {useState,type ReactNode} from 'react';
 import {z} from 'zod';
-import {defineFunction,defineScreen,defineScreens,useNavigation} from '../../packages/sdk/src/framework.tsx';
+import {FunctionHeader,defineFunction,defineScreen,defineScreens,useNavigation} from '../../packages/sdk/src/framework.tsx';
 import {defineQuery,useDataQuery,useWorkerMutation} from '../../packages/sdk/src/queries.tsx';
 import {STATES,TYPES,type Group,type InputFor} from '../../packages/contracts/src/index.ts';
 import {parseTail,type Route} from './tail.ts';
@@ -14,7 +14,7 @@ const queueQuery=defineQuery({operation:[drqsContract,'list'],label:'Request que
 function message(error:unknown){if(!(error instanceof Error))return String(error);const details=(error as Error&{details?:{fieldErrors?:unknown}}).details;const fields=details?.fieldErrors??details;const lines=fields&&typeof fields==='object'?Object.entries(fields).filter(([,v])=>Array.isArray(v)&&v.length).map(([k,v])=>k+': '+(v as string[]).join('; ')):[];return [error.message,...lines].join('\n');}
 function groupName(groups:Group[],number:number){const group=groups.find(g=>g.number===number);return group?group.number+' '+group.name:String(number);}
 function GroupOptions({groups}:{groups:Group[]}){return <>{groups.map(g=><option key={g.number} value={g.number}>{g.number} · {g.name}</option>)}</>;}
-function Frame({section,children}:{section:string;children:ReactNode}){const navigation=useNavigation(screens);return <div className="function drqs"><header className="function-header"><strong>DRQS</strong><span>Development request system · {section}</span>{section!=='Add request'&&<nav><button onClick={()=>navigation.push('add',{})}>Add request</button></nav>}</header><main>{children}</main><footer>Independent local store · Original reports are immutable · Q / A / N are open · Attribution is client-supplied</footer></div>;}
+function Frame({section,children}:{section:string;children:ReactNode}){const navigation=useNavigation(screens);return <div className="function drqs"><FunctionHeader context={section}>{section!=='Add request'&&<nav><button onClick={()=>navigation.push('add',{})}>Add request</button></nav>}</FunctionHeader><main>{children}</main><footer>Independent local store · Original reports are immutable · Q / A / N are open · Attribution is client-supplied</footer></div>;}
 function QueryError({error,hasData}:{error:Error|null;hasData:boolean}){return error?<p role="alert" className="error">{hasData?'Stale observations retained. ':''}{message(error)}</p>:null;}
 function MutationError({error,unknown}:{error:Error|null;unknown:boolean}){return <>{error&&<p role="alert" className="error">{message(error)}</p>}{unknown&&<p className="notice">This action may have committed. No retry was attempted. Inspect current records; refresh does not resolve the attempt. A fresh invocation is a deliberately new intent.</p>}</>;}
 function queueInput(route:Extract<Route,{kind:'queue'}>):InputFor<'DRQS','list'>{return {group:route.group,search:route.search,state:route.search?'all':'open'};}

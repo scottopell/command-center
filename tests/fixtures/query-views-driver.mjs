@@ -75,7 +75,7 @@ async function servePack(ui,runtime,failures) {
 
 // Serve built bytes and translate the native bridge. HOST never inspects the machine,
 // and DRQS qualification never reaches the service RPC.
-export async function withRenderer({dist,source,mnemonic,artifact,playwrightCore,chromium,hostSnapshot,drqsRead},check) {
+export async function withRenderer({dist,source,mnemonic,artifact,playwrightCore,chromium,hostSnapshot,drqsRead,stragRead},check) {
   assert.equal(typeof hostSnapshot==='function',mnemonic==='HOST','HOST requires a synthetic snapshot provider');
   assert.equal(typeof drqsRead==='function',mnemonic==='DRQS','DRQS requires synthetic reads');
   const [distDir,packSource,playwrightEntry,executablePath]=await Promise.all([
@@ -169,6 +169,10 @@ export async function withRenderer({dist,source,mnemonic,artifact,playwrightCore
         assert.equal(command.operations[operation],false,`DRQS test forbids mutating operation: ${operation}`);
         return drqsRead(operation,input);
       }
+      if(mnemonic==='STRAG'&&stragRead) {
+        assert.equal(command.operations[operation],false,`STRAG test forbids mutating operation: ${operation}`);
+        return stragRead(operation,input);
+      }
       return request('/rpc',{function:mnemonic,operation,input,apiEpoch:command.apiEpoch,revision:command.revision});
     };
     context=await browser.launchPersistentContext(path.join(profileRoot,'profile'),{
@@ -184,7 +188,7 @@ export async function withRenderer({dist,source,mnemonic,artifact,playwrightCore
       return route.abort();
     });
     let sequence=0;
-    async function launch(tail='') {
+    async function launch(tail='',{screenRefresh=mnemonic==='DRQS'||mnemonic==='HOST'}={}) {
       const page=await context.newPage(),id=++sequence;
       let entryId='root',token='root',ready=false,disposed=false;
       const host=(method,...args)=>page.evaluate(({method,args})=>window.commandCenterHost[method](...args),{method,args});
@@ -211,6 +215,8 @@ export async function withRenderer({dist,source,mnemonic,artifact,playwrightCore
             ({entryId,transitionToken:token}=message);
             ready=false;
             await host('admitEntry',entryId);
+          }else if(message.kind==='refreshState') {
+            assert(screenRefresh&&mnemonic!=='DRQS'&&mnemonic!=='HOST','Only a capable host and opted-in function may exchange Refresh state');
           }else if(message.kind==='rpc') {
             assert.equal(message.function,mnemonic);
             if(command.operations[message.operation]===true)assert(ready&&message.entryId===entryId,'Mutation requires the active entry');
@@ -227,7 +233,7 @@ export async function withRenderer({dist,source,mnemonic,artifact,playwrightCore
       await page.addInitScript(()=>{
         window.webkit={messageHandlers:{commandCenter:{postMessage:message=>{void window.__qualificationBridge(message).catch(()=>{});}}}};
       });
-      await page.goto(assets.origin+'/?'+new URLSearchParams({tail}),{waitUntil:'load'});
+      await page.goto(assets.origin+'/?'+new URLSearchParams({tail,...(screenRefresh?{screenRefresh:'1'}:{})}),{waitUntil:'load'});
       const waitReady=expected=>until(()=>{
         assert.deepEqual(failures,[]);
         return ready&&entryId===expected;

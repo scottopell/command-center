@@ -10,7 +10,8 @@
         "native/CommandCenter/Shell.swift",
         "native/CommandCenter/Invocation.swift",
         "native/CommandCenter/Runtime.swift",
-        "packages/sdk/src/framework.tsx"
+        "packages/sdk/src/framework.tsx",
+        "native/CommandCenter/FunctionChrome.swift"
       ],
       "tests": [
         "native/CommandCenterTests/InvocationTests.swift",
@@ -1110,13 +1111,19 @@
         "packages/sdk/src/queries.tsx",
         "packages/contracts/src/index.ts",
         "packages/backend/src/server.ts",
-        "native/CommandCenter/Runtime.swift"
+        "native/CommandCenter/Runtime.swift",
+        "packages/sdk/src/query-session.tsx",
+        "packages/sdk/src/query-views.tsx",
+        "packages/sdk/src/framework.tsx",
+        "functions/strag/ui.tsx"
       ],
       "tests": [
         "tests/query-layer.test.ts",
         "tests/types.tsx",
         "tests/response-bounds.test.ts",
-        "native/CommandCenterTests/NavigationTests.swift"
+        "native/CommandCenterTests/NavigationTests.swift",
+        "tests/fixtures/query-views-renderer.mjs",
+        "tests/fixtures/strag-refresh-renderer.mjs"
       ]
     },
     {
@@ -1325,12 +1332,15 @@
         "native/CommandCenter/Shell.swift",
         "native/CommandCenter/Runtime.swift",
         "packages/sdk/src/sequence.ts",
-        "native/CommandCenter/Invocation.swift"
+        "native/CommandCenter/Invocation.swift",
+        "native/CommandCenter/FunctionChrome.swift"
       ],
       "tests": [
+        "native/CommandCenterTests/CommandBarTests.swift",
         "native/CommandCenterTests/SelectionAndSiblingTests.swift",
         "tests/sequence.test.ts",
-        "tests/types.tsx"
+        "tests/types.tsx",
+        "tests/fixtures/slow-chrome-renderer.mjs"
       ]
     },
     {
@@ -1714,11 +1724,36 @@
       "code": [
         "native/CommandCenter/FunctionToolbar.swift",
         "native/CommandCenter/Shell.swift",
-        "native/CommandCenter/PackManagement.swift"
+        "native/CommandCenter/InstallationHost.swift",
+        "native/CommandCenter/PackManagement.swift",
+        "native/CommandCenter/main.swift"
       ],
       "tests": [
         "native/CommandCenterTests/CommandBarTests.swift",
         "native/CommandCenterTests/PackTests.swift"
+      ]
+    },
+    {
+      "id": "REQ-SH-018",
+      "title": "Keep function identity and browsing in a compact control row",
+      "feature": "shell",
+      "code": [
+        "native/CommandCenter/FunctionChrome.swift",
+        "native/CommandCenter/Shell.swift",
+        "native/CommandCenter/Invocation.swift",
+        "packages/sdk/src/framework.tsx",
+        "functions/strag/ui.tsx",
+        "functions/slow/ui.tsx",
+        "native/CommandCenter/main.swift"
+      ],
+      "tests": [
+        "native/CommandCenterTests/CommandBarTests.swift",
+        "native/CommandCenterTests/WebKitTests.swift",
+        "native/CommandCenterTests/SelectionAndSiblingTests.swift",
+        "tests/fixtures/strag-renderer.mjs",
+        "tests/fixtures/slow-chrome-renderer.mjs",
+        "native/CommandCenterTests/FunctionChromeTests.swift",
+        "tests/fixtures/strag-refresh-renderer.mjs"
       ]
     },
     {

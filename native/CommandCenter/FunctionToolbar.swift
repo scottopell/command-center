@@ -8,7 +8,6 @@ final class FunctionToolbar: NSView {
     private var functions=[(String,String)]()
     private var buttons=[NSButton]()
     private var overflowNames=[String]()
-    private(set) var activeMnemonic:String?
     private let orange=NSColor(calibratedRed:1,green:0.61,blue:0.16,alpha:1)
 
     override init(frame:NSRect) {
@@ -33,28 +32,11 @@ final class FunctionToolbar: NSView {
             button.identifier=NSUserInterfaceItemIdentifier("function:"+mnemonic)
             button.font = .monospacedSystemFont(ofSize:12,weight:.medium)
             button.isBordered=false;button.refusesFirstResponder=true;button.toolTip=title+" · Run "+mnemonic
-            button.wantsLayer=true;button.layer?.cornerRadius=4
+            button.attributedTitle=NSAttributedString(string:mnemonic,attributes:[.foregroundColor:orange,.font:button.font!])
+            button.setAccessibilityLabel(mnemonic+" — "+title)
             addSubview(button);buttons.append(button)
         }
-        updateSelection();needsLayout=true
-    }
-    func setActiveFunction(_ mnemonic:String?) {
-        guard activeMnemonic != mnemonic else{return}
-        activeMnemonic=mnemonic;updateSelection()
-    }
-    private func updateSelection() {
-        for (index,button) in buttons.enumerated() {
-            let (name,title)=functions[index],selected=name==activeMnemonic
-            button.attributedTitle=NSAttributedString(string:name,attributes:[.foregroundColor:orange,.font:button.font!])
-            button.layer?.backgroundColor=(selected ? orange.withAlphaComponent(0.18) : .clear).cgColor
-            button.layer?.borderWidth=selected ? 1 : 0;button.layer?.borderColor=orange.withAlphaComponent(0.65).cgColor
-            button.setAccessibilityLabel(name+" — "+title+(selected ? ", current function" : ""))
-        }
-        updateOverflowSelection()
-    }
-    private func updateOverflowSelection() {
-        for item in overflowButton.itemArray {item.state=(item.representedObject as? String)==activeMnemonic && activeMnemonic != nil ? .on : .off}
-        overflowButton.contentTintColor=activeMnemonic.map{overflowNames.contains($0)} == true ? orange : nil
+        needsLayout=true
     }
     override func layout() {
         super.layout()
@@ -83,7 +65,6 @@ final class FunctionToolbar: NSView {
                 item.target=self;item.representedObject=name;overflowButton.menu?.addItem(item)
             }
         }
-        updateOverflowSelection()
     }
     @objc private func launchButton(_ sender:NSButton) {onLaunch?(sender.title)}
     @objc private func launchMenu(_ sender:NSMenuItem) {if let mnemonic=sender.representedObject as? String {onLaunch?(mnemonic)}}
