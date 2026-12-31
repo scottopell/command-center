@@ -132,7 +132,7 @@ Declare child screens with `defineScreen({params: schema, View})`, group them wi
 
 Use `<Link href="https://...">Label</Link>` (or `useOpenBrowser()` / `useOpenExternal()`) from `@command-center/sdk` to open validated sources directly from a fresh human click. `<Link>` opens in CommandCenter's isolated side-panel browser by default, while ⌘-click (or `<Link href="..." external>`) opens externally in the system browser. The side-panel browser runs in a separate non-persistent `WKWebView` with no native bridge and copies available macOS Chrome cookies for HTTPS sites without writing to Chrome's files or exposing cookies to functions. Frontends cannot fetch remote scripts/data or replace their document with an external page. Exact loopback HTTP source origins must be declared in `localSourceOrigins`; HTTPS sources are supported. Backend credentials and persistence handles never enter the WebView.
 
-Right-click an SDK `<Link>` for **Open in browser** (the system browser) or **Copy link**. Older hosts keep the default context menu; no pack changes are needed.
+With a host and SDK runtime that support native source menus, right-click an SDK `<Link>` in the focused function for **Open in browser** (the system browser) or **Copy link**. Older host/runtime pairs keep the default context menu. No pack changes are needed. The SDK ignores synthetic context-menu events; the native bridge still trusts the installed function frontend and rechecks the current screen, input owner, and URL when an action is selected.
 
 ## Install, check and update
 
