@@ -31,10 +31,21 @@ import WebKit
     func launch(_ command:String){shell.command.stringValue=command;shell.execute()}
     func js(_ code:String) async throws -> Any? { try await shell.web!.evaluateJavaScript(code) }
     func assertJS<T: Equatable>(_ code:String,_ expected:T) async throws { let value=try await js(code) as? T;XCTAssertEqual(value,expected) }
-    func waitJS(_ code:String) async throws {
+    func waitJS(_ code:String,in target:FunctionWebView?=nil,context:String="") async throws {
         let limit=Date().addingTimeInterval(8)
-        while (try await js(code) as? Bool) != true {
-            if Date()>limit {XCTFail("DOM condition timed out: \(code)");throw NSError(domain:"DOM timeout",code:1)}
+        while (try await (target ?? XCTUnwrap(shell.web)).evaluateJavaScript(code) as? Bool) != true {
+            if Date()>limit {
+                let details:Any?
+                if context.isEmpty {details=nil}
+                else {details=try? await (target ?? XCTUnwrap(shell.web)).evaluateJavaScript("""
+                    JSON.stringify({documentFocus:document.hasFocus(),active:document.activeElement?.tagName,
+                      activeIsFind:document.activeElement?.hasAttribute('data-reading-find-input'),
+                      value:document.querySelector('[data-reading-find-input]')?.value,
+                      status:document.querySelector('[data-reading-find-status]')?.textContent})
+                    """)}
+                XCTFail("DOM condition timed out \(context): \(code). \(details ?? "") Native: \(shell.status.stringValue)")
+                throw NSError(domain:"DOM timeout",code:1)
+            }
             try await Task.sleep(nanoseconds:20_000_000)
         }
     }
@@ -95,7 +106,7 @@ import WebKit
         let editor=try XCTUnwrap(shell.command.currentEditor() as? NSTextView)
         editor.insertText(commandDraft,replacementRange:NSRange(location:0,length:editor.string.utf16.count))
         shell.resumeFunction()
-        try await waitJS("document.activeElement === \(draft)")
+        try await waitJS("document.hasFocus() && document.activeElement === \(draft)")
 
         // Search from WebKit first, then from the real AppKit command field editor.
         let query="inline phrase" // Starts inside <strong> and ends in the following text node.
@@ -106,7 +117,10 @@ import WebKit
             try key("f",code:3,flags:.command)
             // No wait between Cmd-F and typing: exercise the native focus handoff.
             for (letter,code) in zip(query,keyCodes) {try key(String(letter),code:code)}
-            try await waitJS("document.activeElement === \(find) && \(find)?.value === '\(query)' && \(matchStatus) === '1 match'")
+            let origin=fromCommand ? "from command" : "from WebKit"
+            try await waitJS("document.activeElement === \(find)",context:origin)
+            try await waitJS("\(find)?.value === '\(query)'",context:origin)
+            try await waitJS("\(matchStatus) === '1 match'",context:origin)
             try await waitFor{invocation.readingFindState.open}
             XCTAssertTrue(shell.status.stringValue.contains("Escape closes Find"))
             XCTAssertTrue(shell.window.functionHasFirstResponder)
@@ -130,7 +144,7 @@ import WebKit
         }
 
         shell.resumeFunction()
-        try await waitJS("document.activeElement === \(draft)")
+        try await waitJS("document.hasFocus() && document.activeElement === \(draft)")
         _ = try await js("document.querySelector('[data-reading-find] button').click()")
         try await waitJS("document.activeElement === \(find)")
         // Model the native state report not having arrived yet for a toolbar-opened Find.
@@ -201,7 +215,7 @@ import WebKit
             let editor=try XCTUnwrap(shell.command.currentEditor() as? NSTextView)
             editor.insertText("HOST DRAFT",replacementRange:NSRange(location:0,length:editor.string.utf16.count))
             shell.resumeFunction()
-            try await waitJS("document.activeElement === \(draft)")
+            try await waitJS("document.hasFocus() && document.activeElement === \(draft)")
             if scenario=="toolbar open" {
                 _ = try await js("document.querySelector('[data-reading-find] button').click()")
                 try await waitJS("document.activeElement === \(find)")
@@ -234,7 +248,7 @@ import WebKit
         }
 
         shell.resumeFunction()
-        try await waitJS("document.activeElement === \(draft)")
+        try await waitJS("document.hasFocus() && document.activeElement === \(draft)")
         try key(escape,code:53);try key("x",code:7);try key(escape,code:53)
         let dismiss=try XCTUnwrap(shell.readingFindHandoff)
         try key("f",code:3,flags:.command)
@@ -251,10 +265,14 @@ import WebKit
     func testPendingFindDismissReplaysReturnBeforeLaterEscape() async throws {
         try XCTSkipUnless(shell.window.isKeyWindow,"Find shortcuts require a key WebKit window")
         let escape="\u{1b}"
+        shell.readingFindHandoffDelay={action in
+            action == .dismiss ? .seconds(5) : ReadingFindHandoff.delay(for:action)
+        }
         for findOpen in [false,true] {
             launch("SLOW 0 PORTALS")
-            let invocation=try XCTUnwrap(shell.active)
+            let invocation=try XCTUnwrap(shell.active),view=try XCTUnwrap(shell.web)
             try await waitFor{invocation.phase == .interactive && invocation.readingFindState.available}
+            try await waitJS("document.hasFocus()",in:view)
             if findOpen {
                 try key("f",code:3,flags:.command)
                 try await waitFor{invocation.readingFindState.open && self.shell.readingFindHandoff==nil}
@@ -269,8 +287,7 @@ import WebKit
             try key("\r",code:36)
             try key(escape,code:53);try key("x",code:7)
             XCTAssertTrue(shell.active === invocation)
-            try await waitJS("window.findDismissReplies.length === 1")
-            _ = try await js("window.findDismissReplies.shift()();true")
+            try await waitJS("window.findDismissReplies?.length === 1 && (window.findDismissReplies.shift()(),true)",in:view)
             try await waitFor{self.shell.active?.mnemonic == "HOST"}
             XCTAssertEqual(shell.command.stringValue,"HOST")
             XCTAssertFalse(shell.commandFocused,"The old Escape cannot move focus in HOST")
@@ -309,11 +326,12 @@ import WebKit
     // REQ-SH-019: hold the actual open acknowledgement while WebKit keeps handling later actions.
     func testPendingFindOpenYieldsToEscapeAndExpiryWithoutReplaying() async throws {
         try XCTSkipUnless(shell.window.isKeyWindow,"Find shortcuts require a key WebKit window")
+        shell.readingFindHandoffDelay={_ in .seconds(5)}
         launch("SLOW 0 PORTALS");shell.append("original draft")
         let invocation=try XCTUnwrap(shell.active)
         try await waitFor{invocation.phase == .interactive && invocation.readingFindState.available}
         let draft="document.querySelector('[name=draft]')",find="document.querySelector('[data-reading-find-input]')"
-        try await waitJS("document.activeElement === \(draft)")
+        try await waitJS("document.hasFocus() && document.activeElement === \(draft)")
         _ = try await js("""
             window.findCalls=[];
             window.findOpenReplies=[];
@@ -340,15 +358,30 @@ import WebKit
         try await assertJS("\(find) === null && document.activeElement === \(draft)",true)
         _ = try await js("window.findOpenReplies.shift()();window.findCalls=[];true")
 
+        shell.readingFindHandoffDelay=nil // Exercise the real timeout with the reply held.
         try key("f",code:3,flags:.command)
         try key("x",code:7)
+        try await waitJS("window.findOpenReplies.length === 1")
+        let expired=try XCTUnwrap(shell.readingFindHandoff)
         try await waitFor{self.shell.readingFindHandoff == nil}
+        XCTAssertTrue(expired.expired)
         try await waitJS("window.findCalls.some(([action])=>action==='cancelOpen')")
         try await assertJS("JSON.stringify(window.findCalls)",#"[["open",true],["cancelOpen",true]]"#)
         try await assertJS("\(find) === null && document.activeElement === \(draft)",true)
         XCTAssertTrue(shell.window.functionHasFirstResponder)
 
         // A fresh Cmd-F can accept text even if the timed-out reply arrives first.
+        shell.readingFindHandoffDelay={_ in .seconds(5)}
+        // Model WebKit reporting focus a little after AppKit takes the responder.
+        _ = try await js("""
+            window.findFocusChecks=0;
+            {const hasFocus=document.hasFocus;
+             document.hasFocus=function(){
+               if (++window.findFocusChecks < 3) return false;
+               document.hasFocus=hasFocus;return hasFocus.call(this);
+             };}
+            true
+            """)
         try key("f",code:3,flags:.command)
         let fresh=try XCTUnwrap(shell.readingFindHandoff)
         try key("f",code:3,flags:.command)
@@ -356,7 +389,8 @@ import WebKit
         try key("n",code:45)
         try await waitJS("window.findOpenReplies.length === 2 && \(find)?.value === ''")
         _ = try await js("window.findOpenReplies.splice(0).forEach(reply=>reply());true")
-        try await waitJS("document.activeElement === \(find) && \(find)?.value === 'n'")
+        try await waitJS("document.activeElement === \(find) && \(find)?.value === 'n'",context:"after fresh open reply")
+        try await assertJS("window.findFocusChecks",3)
 
         try key("f",code:3,flags:.command)
         for _ in 0...ReadingFindHandoff.maximumEvents {try key("x",code:7)}

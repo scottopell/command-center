@@ -20,6 +20,11 @@ final class ReadingFindHandoff {
     enum Input:Equatable {case key(NSEvent),escape}
 
     static let maximumEvents=32
+    static func delay(for action:ReadingFindAction) -> DispatchTimeInterval {
+        // Allow WebKit to settle its responder before opening; Escape still has
+        // the shorter deadline because it may need to return to native command.
+        .milliseconds(action == .open ? 1000 : 400)
+    }
     let id=UUID().uuidString
     let deadline:DispatchTime
     let transition:EntryTransition
@@ -33,8 +38,9 @@ final class ReadingFindHandoff {
     var cancellableOpen:String? {action == .open ? id : supersededOpen}
 
     init(transition:EntryTransition,action:ReadingFindAction,supersededOpen:String?=nil,findWasOpen:Bool=false,
-         deadline:DispatchTime = .now() + .milliseconds(400)) {
-        self.transition=transition;self.action=action;self.supersededOpen=supersededOpen;self.deadline=deadline
+         deadline:DispatchTime?=nil) {
+        self.transition=transition;self.action=action;self.supersededOpen=supersededOpen
+        self.deadline=deadline ?? (.now() + Self.delay(for:action))
         sawOpenFind=findWasOpen
     }
 
@@ -168,8 +174,19 @@ extension Shell {
         // after open so it can close Find and report that it consumed Escape.
         let supersededOpen=action == .dismiss ? pending?.cancellableOpen : nil
         let handoff=ReadingFindHandoff(transition:transition,action:action,supersededOpen:supersededOpen,
-            findWasOpen:invocation.readingFindState.open)
+            findWasOpen:invocation.readingFindState.open,deadline:readingFindHandoffDelay.map{.now() + $0(action)})
         readingFindHandoff=handoff
+        dispatchReadingFind(handoff,invocation,in:view,fromCommand:fromCommand)
+        DispatchQueue.main.asyncAfter(deadline:handoff.deadline) { [weak self,weak invocation,weak view,weak handoff] in
+            guard let self,let invocation,let view,let handoff else{return}
+            self.finishReadingFind(handoff,invocation,in:view,consumed:nil,fromCommand:fromCommand)
+        }
+    }
+
+    private func dispatchReadingFind(_ handoff:ReadingFindHandoff,_ invocation:Invocation,in view:FunctionWebView,fromCommand:Bool) {
+        guard readingFindHandoff === handoff,invocation.transition==handoff.transition,
+              physicallyOwnsFunctionKeys(invocation,in:view),!handoff.expired else{return}
+        let transition=handoff.transition,action=handoff.action
         let now=DispatchTime.now().uptimeNanoseconds
         let remaining=max(now,handoff.deadline.uptimeNanoseconds)-now
         let expires=Date().timeIntervalSince1970*1000 + Double(remaining)/1_000_000
@@ -177,19 +194,26 @@ extension Shell {
         // may still close Find if this document and its current entry own input;
         // its late reply cannot change the shell decision or replay keys again.
         view.callAsyncJavaScript("""
-            if (!document.hasFocus() || (action === 'open' && Date.now() >= expires)) return null;
+            if (action === 'open' && Date.now() >= expires) return null;
+            if (!document.hasFocus()) return 'waitingForFocus';
             if (resume) window.commandCenterHost.activate(token);
             return window.commandCenterHost.readingFind(entry, token, action, request);
             """,arguments:["resume":fromCommand,"entry":transition.entry,"token":transition.token,"action":action.rawValue,"request":handoff.id,"expires":expires],in:nil,in:.page) { [weak self,weak invocation,weak view,weak handoff] result in
             guard let self,let invocation,let view,let handoff else{return}
             let consumed:Bool?
+            if action == .open,case .success(let value)=result,value as? String == "waitingForFocus",
+               self.readingFindHandoff === handoff,!handoff.expired {
+                // AppKit can own the first responder before WKWebView reports focus.
+                // Retry only that case, and only while this native request still owns input.
+                DispatchQueue.main.asyncAfter(deadline:.now() + .milliseconds(16)) { [weak self,weak invocation,weak view,weak handoff] in
+                    guard let self,let invocation,let view,let handoff else{return}
+                    self.dispatchReadingFind(handoff,invocation,in:view,fromCommand:fromCommand)
+                }
+                return
+            }
             if case .success(let value)=result,let bool=value as? NSNumber,CFGetTypeID(bool)==CFBooleanGetTypeID() {consumed=bool.boolValue}
             else {consumed=nil}
             self.finishReadingFind(handoff,invocation,in:view,consumed:consumed,fromCommand:fromCommand)
-        }
-        DispatchQueue.main.asyncAfter(deadline:handoff.deadline) { [weak self,weak invocation,weak view,weak handoff] in
-            guard let self,let invocation,let view,let handoff else{return}
-            self.finishReadingFind(handoff,invocation,in:view,consumed:nil,fromCommand:fromCommand)
         }
     }
 
@@ -221,9 +245,11 @@ extension Shell {
         // invalidate the rest of the batch, even during nested AppKit dispatch.
         defer {if readingFindHandoff === handoff {readingFindHandoff=nil}}
         for case let .key(event) in handoff.inputs {
-            guard readingFindHandoff === handoff,!handoff.expired,invocation.transition==handoff.transition,
+            guard readingFindHandoff === handoff,invocation.transition==handoff.transition,
                   invocation.readingFindState.available,physicallyOwnsFunctionKeys(invocation,in:view) else{break}
-            window.sendEvent(event)
+            readingFindReplayEvent=event
+            NSApp.sendEvent(event)
+            readingFindReplayEvent=nil
         }
     }
 

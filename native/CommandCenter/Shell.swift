@@ -46,6 +46,8 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
     var packsTimer:Timer?
     var management:PackManagement?
     var readingFindHandoff:ReadingFindHandoff?
+    var readingFindReplayEvent:NSEvent?
+    var readingFindHandoffDelay:((ReadingFindAction)->DispatchTimeInterval)?
     private var repeatingReaderEscape=false
     var active: Invocation? { didSet {if oldValue !== active{readingFindHandoff=nil}} }
     var web: FunctionWebView? { didSet {
@@ -123,6 +125,7 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
         }
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching:.keyDown) { [weak self] event in
             guard let self=self, event.window === self.window else { return event }
+            if event === self.readingFindReplayEvent {return event}
             if event.keyCode == 53 { self.escape(repeated:event.isARepeat);return nil }
             if event.modifierFlags.contains(.command),event.charactersIgnoringModifiers == "[" {
                 self.backShortcut();return nil
