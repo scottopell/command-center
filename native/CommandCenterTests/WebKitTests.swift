@@ -41,7 +41,8 @@ import WebKit
                     JSON.stringify({documentFocus:document.hasFocus(),active:document.activeElement?.tagName,
                       activeIsFind:document.activeElement?.hasAttribute('data-reading-find-input'),
                       value:document.querySelector('[data-reading-find-input]')?.value,
-                      status:document.querySelector('[data-reading-find-status]')?.textContent})
+                      status:document.querySelector('[data-reading-find-status]')?.textContent,
+                      copyStatus:document.querySelector('[data-reading-copy-status]')?.textContent})
                     """)}
                 XCTFail("DOM condition timed out \(context): \(code). \(details ?? "") Native: \(shell.status.stringValue)")
                 throw NSError(domain:"DOM timeout",code:1)
@@ -151,12 +152,15 @@ import WebKit
         invocation.readingFindState.open=false
         try key("\u{1b}",code:53)
         try await waitJS("\(find) === null && document.activeElement === \(draft)")
+        // The DOM closes before the native reply. While that reply is pending,
+        // Space is still a buffered edit and must not activate the Copy button.
+        try await waitFor{self.shell.readingFindHandoff == nil && !invocation.readingFindState.open}
         XCTAssertFalse(shell.commandFocused)
         XCTAssertTrue(clipboardWrites.isEmpty,"Find cannot write to the clipboard")
 
-        try await assertJS("const copy = document.querySelector('[data-reading-copy-status]').previousElementSibling; copy.focus(); document.activeElement === copy",true)
+        try await assertJS("const copy = document.querySelector('[data-reading-copy-status]').previousElementSibling; copy.focus(); document.hasFocus() && document.activeElement === copy",true)
         try key(" ",code:49)
-        try await waitJS("document.querySelector('[data-reading-copy-status]').textContent === 'Copied.'")
+        try await waitJS("document.querySelector('[data-reading-copy-status]').textContent === 'Copied.'",context:"after keyboard Copy")
         XCTAssertEqual(clipboardWrites,["echo exact fixture Ω\n日本語 🧪\n"])
         try await assertJS("\(draft).value",functionDraft)
     }
