@@ -28,7 +28,8 @@
     "doctor": "node scripts/doctor.mjs",
     "setup:native": "node scripts/setup-native.mjs",
     "smoke:service": "node scripts/smoke-service.mjs",
-    "verify": "npm run doctor && npm run check && npm run build && npm run smoke:service && npm run test:native",
+    "test:reader-webkit": "node scripts/test-reading-surface-webkit.mjs",
+    "verify": "npm run doctor && npm run check && npm run test:reader-webkit && npm run build && npm run smoke:service && npm run test:native",
     "build:toolchain": "node scripts/build-toolchain.mjs",
     "benchmark:bundles": "node scripts/benchmark-bundles.mjs"
   },

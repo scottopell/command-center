@@ -187,6 +187,15 @@ These checks use fixture functions, not private packs or owner records. The [SDK
 | Retained context | STRAG shows its catalog identity and list context. Open detail and scroll: native identity and Back remain visible, independent of content actions. Pointer Back from command focus preserves the draft and restores function input and list context; messages from covered, retired or earlier displays do not overwrite it. SLOW NAV updates context and loaded position on sibling replacement. | REQ-SH-018, REQ-NV-007, REQ-NV-012 |
 | Screen Refresh | In STRAG, enter an invalid custom date: neither click nor ⌘R rereads the list or function picker. Correct the date and wait for results. Click Refresh, then use ⌘R: the list and picker reload, without moving focus or replacing the draft. In detail, Refresh reloads only that record; Back restores the list and its filters. The browser fixture checks pending reads, duplicate clicks, rejected stale requests and partial failure. HOST and DRQS keep their in-view Refresh. | REQ-SH-018, REQ-QL-004 |
 
+## Shared reader conformance
+
+| Scenario | Required observation | Requirements |
+| --- | --- | --- |
+| Find focus | In `SLOW 0 PORTALS`, press ⌘F and immediately type from both the function draft and command editor. Only Find receives the query. Escape restores the prior function control; the next Escape returns to the unchanged command draft. Escape also closes toolbar-opened Find. | REQ-SH-019 |
+| Find dismissal and command submit | Delay the dismiss reply. Press Escape to return to command, type `HOST`, press Return, then press Escape again. HOST launches before the later Escape and receives none of the remaining queued keys. With Find open, the first Escape closes Find and the second returns to command. | REQ-SH-019 |
+| Collapsed content | Search for a phrase spanning inline formatting in a closed disclosure. Find counts it without painting or opening the disclosure. Enter reveals it. Escape restores the disclosure unless the user changed it deliberately. Dense results remain traversable up to the stated ceiling, without painting every match. | REQ-SH-019 |
+| Exact Copy | Activate the fixture's Copy button with a keyboard gesture. The injected writer receives the fixed text including Unicode and final newline, not the selection or draft, and the view reports success. A stale display or invalid text cannot write. | REQ-SH-020 |
+
 ## Host runtime compatibility
 
 | Scenario | Required observation | Requirements |

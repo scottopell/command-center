@@ -45,8 +45,15 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
     var packsButton:NSButton {functionToolbar.managementButton}
     var packsTimer:Timer?
     var management:PackManagement?
-    var active: Invocation?
-    var web: FunctionWebView? { didSet { window.activeFunctionView=web } }
+    var readingFindHandoff:ReadingFindHandoff?
+    var readingFindReplayEvent:NSEvent?
+    var readingFindHandoffDelay:((ReadingFindAction)->DispatchTimeInterval)?
+    private var repeatingReaderEscape=false
+    var active: Invocation? { didSet {if oldValue !== active{readingFindHandoff=nil}} }
+    var web: FunctionWebView? { didSet {
+        if oldValue !== web{readingFindHandoff=nil;active?.readingFindState=ReadingFindState()}
+        window.activeFunctionView=web
+    } }
     // A lost web process leaves a Back destination with an error, not a live document.
     struct CoveredFunction {
         let invocation: Invocation
@@ -106,6 +113,7 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
         reloadCatalog()
         build()
         window.functionArea=content
+        window.functionFocusLost = { [weak self] in self?.cancelReadingFindHandoff() }
         window.selectionCompleted = { [weak self] in
             guard let self=self,let i=self.active,i.allowsMutation else{return}
             let entry=i.entryID,transition=i.transition
@@ -117,14 +125,18 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
         }
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching:.keyDown) { [weak self] event in
             guard let self=self, event.window === self.window else { return event }
-            if event.keyCode == 53 { self.escape(); return nil }
+            if event === self.readingFindReplayEvent {return event}
+            if event.keyCode == 53 { self.escape(repeated:event.isARepeat);return nil }
             if event.modifierFlags.contains(.command),event.charactersIgnoringModifiers == "[" {
                 self.backShortcut();return nil
             }
+            if self.handleReadingFindKey(event) { return nil }
             return event
         }
-        clickMonitor = NSEvent.addLocalMonitorForEvents(matching:.leftMouseDown) { [weak self] event in
+        clickMonitor = NSEvent.addLocalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown,.otherMouseDown]) { [weak self] event in
             guard let self=self, event.window === self.window else { return event }
+            self.cancelReadingFindHandoff()
+            guard event.type == .leftMouseDown else{return event}
             if !self.suggestionPanel.isHidden && self.suggestionPanel.bounds.contains(self.suggestionPanel.convert(event.locationInWindow,from:nil)) { return event }
             if !self.commandFrame.bounds.contains(self.commandFrame.convert(event.locationInWindow,from:nil)) { self.hideSuggestions() }
             if self.browserOpen && self.browserPanel.bounds.contains(self.browserPanel.convert(event.locationInWindow,from:nil)) {
@@ -146,12 +158,25 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
         if showWindow { window.makeKeyAndOrderFront(nil) }
         // REQ-ST-002: a brief trip away permanently excludes an unfinished sample.
         for (name,object) in [(NSApplication.didResignActiveNotification,NSApp as AnyObject),(NSWindow.didChangeOcclusionStateNotification,window as AnyObject)] {
-            visibilityObservers.append(NotificationCenter.default.addObserver(forName:name,object:object,queue:.main){[weak self] _ in self?.active?.measurement?.observeVisibility()})
+            visibilityObservers.append(NotificationCenter.default.addObserver(forName:name,object:object,queue:.main){[weak self] _ in
+                if name==NSApplication.didResignActiveNotification{self?.cancelReadingFindHandoff()}
+                self?.active?.measurement?.observeVisibility()
+            })
+        }
+        for name in [NSWindow.didResignKeyNotification,NSWindow.willBeginSheetNotification] {
+            visibilityObservers.append(NotificationCenter.default.addObserver(forName:name,object:window,queue:.main){[weak self] _ in self?.cancelReadingFindHandoff()})
         }
         packsTimer=Timer.scheduledTimer(withTimeInterval:2,repeats:true){[weak self] _ in self?.refreshPackBadge()}
     }
     deinit {packsTimer?.invalidate();for observer in visibilityObservers{NotificationCenter.default.removeObserver(observer)};if let monitor=eventMonitor{NSEvent.removeMonitor(monitor)};if let monitor=clickMonitor{NSEvent.removeMonitor(monitor)} }
-    func escape() { if commandFocused { cancel();hideSuggestions() } else { focusCommand() } }
+    func escape(repeated:Bool=false) {
+        // Only a reader Escape is asynchronous. Its repeats must not become a
+        // second press, even after the handoff has moved the responder.
+        if repeated && repeatingReaderEscape {return}
+        repeatingReaderEscape=dismissReadingFind()
+        if repeatingReaderEscape {return}
+        if commandFocused { cancel();hideSuggestions() } else { focusCommand() }
+    }
     func build() {
         let base=window.contentView!; base.wantsLayer=true
         // REQ-SH-001/003/017: one function input, a launcher toolbar, and overlaid autocomplete.
@@ -427,8 +452,21 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
     func launch(_ parsed:Command,target:FunctionCatalog.Command,submitted:String,acceptedAt:Double,ownsInput:Bool=true,replaceCommand:Bool=true,pending:PendingText=PendingText()) {
         // A fresh launch that takes input (including a provider restart) must be visible.
         if ownsInput,browserExpanded {setBrowserExpanded(false)}
-        let runtime=sdkRuntime
-        window.functionCanOwnFocus=false;let invocation=Invocation(parsed.mnemonic,parsed.tail,commandText:submitted,started:acceptedAt,commands:catalog.commands,supportsRetainedNavigation:runtime.manifest.supportsRetainedNavigation);active=invocation;launched+=1
+        let runtime:SDKRuntime, readingDirectory:URL?
+        #if RETAINED_NAVIGATION_PROBE
+        readingDirectory=nil;runtime=sdkRuntime
+        #else
+        readingDirectory=parsed.mnemonic==target.mnemonic ? resources.readingControlsDirectory(for:target,dataDirectory:backend.directory) : nil
+        // The private reader binding and its UI must come from the same build.
+        // Leave all other functions on the runtime selected by the catalog.
+        if readingDirectory != nil,sdkRuntime.manifest.fingerprint != resources.runtime.manifest.fingerprint {
+            runtime=(try? SDKRuntime.selected(in:backend.directory,descriptor:nil,bundled:resources.runtime)) ?? resources.runtime
+        } else {runtime=sdkRuntime}
+        #endif
+        let uiDirectory=readingDirectory ?? target.directory(in:resources.directory)
+        let invocation=Invocation(parsed.mnemonic,parsed.tail,commandText:submitted,started:acceptedAt,commands:catalog.commands,
+            supportsRetainedNavigation:runtime.manifest.supportsRetainedNavigation,supportsReadingControls:readingDirectory != nil)
+        window.functionCanOwnFocus=false;active=invocation;launched+=1
         invocation.apiEpoch=runtime.manifest.apiEpoch
         invocation.runtimeFingerprint=runtime.manifest.fingerprint
         invocation.ownsInput=ownsInput;invocation.pending=pending
@@ -447,7 +485,7 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
         #if RETAINED_NAVIGATION_PROBE
         configuration.websiteDataStore = .nonPersistent()
         #endif
-        configuration.setURLSchemeHandler(Assets(directory:target.directory(in:resources.directory),runtime:runtime),forURLScheme:"commandcenter")
+        configuration.setURLSchemeHandler(Assets(directory:uiDirectory,runtime:runtime),forURLScheme:"commandcenter")
         configuration.userContentController.add(Bridge(self,invocation.id),name:"commandCenter")
         let view=FunctionWebView(frame:content.bounds,configuration:configuration);view.autoresizingMask=[.width,.height];view.navigationDelegate=self;view.underPageBackgroundColor=NSColor(calibratedWhite:0.035,alpha:1);web=view
         view.translatesAutoresizingMaskIntoConstraints=false
@@ -460,6 +498,7 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
         query.append(URLQueryItem(name:"screenRefresh",value:"1"))
         #if !RETAINED_NAVIGATION_PROBE
         query.append(URLQueryItem(name:"sourceMenu",value:"1"))
+        if invocation.supportsReadingControls {query.append(URLQueryItem(name:"readingControls",value:"1"))}
         query.append(URLQueryItem(name:"openBrowser",value:"1"))
         #endif
         components.percentEncodedQueryItems=query
@@ -469,6 +508,7 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
         presentFunction()
     }
     func pauseFunction() {
+        cancelReadingFindHandoff()
         window.functionCanOwnFocus=false
         guard let invocation=active else{return};invocation.ownsInput=false;invocation.revokeRefreshGrant();web?.keyboardAllowed=false;updateBackControl()
         web?.evaluateJavaScript("window.commandCenterHost?.pause()",completionHandler:nil)
@@ -550,6 +590,7 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
         // Let that message drive the pop, whether it arrives before or after completion.
         let request=i.beginNavigation(.back)
         guard request != nil || !i.supportsRetainedNavigation else{return}
+        cancelReadingFindHandoff()
         let resume = i.supportsRetainedNavigation ? input.resume : pointerResume
         if resume {
             if browserExpanded {setBrowserExpanded(false)}
@@ -580,6 +621,7 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
         active === invocation && web === view && invocation.transition==transition
     }
     func reveal(_ invocation:Invocation,ownsInput:Bool) {
+        cancelReadingFindHandoff()
         if ownsInput,browserExpanded {setBrowserExpanded(false)}
         invocation.prepareReveal(UUID().uuidString);invocation.ownsInput=ownsInput
         window.functionCanOwnFocus=false
@@ -603,10 +645,19 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
         guard let invocation=active,invocation.phase != .error else { window.makeFirstResponder(capture);return }
         invocation.ownsInput=true
         if invocation.navigationHandshake != nil {window.makeFirstResponder(capture);return}
-        if invocation.phase == .interactive {
-            web?.callAsyncJavaScript("window.commandCenterHost.activate(token)",arguments:["token":invocation.transitionToken],in:nil,in:.page,completionHandler:nil)
-            window.functionCanOwnFocus=true;web?.keyboardAllowed=true;window.makeFirstResponder(web);updateBackControl();status.stringValue="\(invocation.mnemonic) · Interactive · Escape → command; Escape in command → cancel"
+        if invocation.phase == .interactive,let view=web {
+            view.callAsyncJavaScript("window.commandCenterHost.activate(token)",arguments:["token":invocation.transitionToken],in:nil,in:.page,completionHandler:nil)
+            ownInteractiveFunctionInput(invocation,in:view)
         } else { window.makeFirstResponder(capture);drain(invocation) }
+    }
+    func ownInteractiveFunctionInput(_ invocation:Invocation,in view:FunctionWebView) {
+        hideSuggestions()
+        window.functionCanOwnFocus=true;view.keyboardAllowed=true;_ = window.makeFirstResponder(view);updateBackControl()
+        presentInteractiveStatus(invocation)
+    }
+    private func presentInteractiveStatus(_ invocation:Invocation) {
+        let hint=invocation.readingFindState.open ? "Escape closes Find" : "Escape → command; Escape in command → cancel"
+        status.stringValue="\(invocation.mnemonic) · Interactive · \(hint)"
     }
     func append(_ text:String) { guard let i=active,i.canCaptureInput else{return};i.pending.append(text);updateCaptureStatus() }
     func tab() { guard let i=active,i.canCaptureInput else{return};i.pending.tab();updateCaptureStatus() }
@@ -629,6 +680,7 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
         let transition=source.transition,acceptedAt=ProcessInfo.processInfo.systemUptime
         let revision=RetainedNavigation.TargetRevision(admitted)
         guard let request=source.beginNavigation(.cover) else{refuseEntry("Navigation requires the active interactive screen.");return}
+        cancelReadingFindHandoff()
         window.functionCanOwnFocus=false;view.keyboardAllowed=false
         window.makeFirstResponder(capture);updateBackControl()
         view.evaluateJavaScript("window.commandCenterHost.cover()") { [weak self,weak source,weak view] _,error in
@@ -664,7 +716,7 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
         guard let i=i,i.phase != .retired,let message=raw as? [String:Any],let kind=message["kind"] as? String else{return}
         // Keep the delivery channel for prior requests, but covered documents cannot start work.
         func refuseStaleRequest() {
-            if let id=message["id"] as? Int,kind == "rpc" || kind == "openExternal" || kind == "openBrowser" {
+            if let id=message["id"] as? Int,["rpc","openExternal","openBrowser","copyReadingText"].contains(kind) {
                 reply(id,["ok":false,"error":["code":"not_current","message":"This screen no longer has UI authority."]],generation)
             }
         }
@@ -729,6 +781,22 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
                 requestToken=token
             }
             i.setRefreshState(ScreenRefreshState(available:available.boolValue,busy:busy.boolValue,requestToken:requestToken));updateBackControl()
+        case "readingState":
+            guard i.supportsReadingControls,message["transitionToken"] as? String==i.transitionToken,i.phase != .error,
+                  i.navigationHandshake == nil,let state=ReadingFindState(message) else{return}
+            let openChanged=i.readingFindState.open != state.open
+            i.readingFindState=state
+            if !state.available {cancelReadingFindHandoff()}
+            else if state.open,let handoff=readingFindHandoff,handoff.transition==i.transition {handoff.observeOpenFind()}
+            if openChanged,i.allowsMutation,window.functionHasFirstResponder{presentInteractiveStatus(i)}
+        case "copyReadingText":
+            guard let id=message["id"] as? Int else{return}
+            guard i.supportsReadingControls else{
+                reply(id,["ok":false,"error":["code":"unavailable","message":"Reading controls are not available for this function."]],generation);return
+            }
+            guard message["transitionToken"] as? String==i.transitionToken,i.readingFindState.available,let view=web,
+                  physicallyOwnsFunctionKeys(i,in:view) else{refuseStaleRequest();return}
+            reply(id,ReadingTextCopy.reply(text:message["text"],write:clipboardWriter),generation)
         case "siblings":
             guard let index=message["index"] as? Int,let count=message["count"] as? Int,
                   (count==0 && index==0)||(1...200).contains(count) && (1...count).contains(index) else{return}
@@ -785,6 +853,7 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
             if let back=back,intent == "back" {releaseBack(back,on:i)}
             return
         }
+        cancelReadingFindHandoff()
         beginMeasurement(i,kind:kind == "sibling" ? "sibling" : intent)
         window.functionCanOwnFocus=false;web?.keyboardAllowed=false
         clearCapture()
@@ -834,7 +903,7 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
                 if !i.pending.isEmpty {self.drain(i);return}
                 if self.capture.hasMarkedText() {self.web?.evaluateJavaScript("window.commandCenterHost.pause()",completionHandler:nil);self.status.stringValue="Finish text composition to complete input handoff";return}
                 i.phase = .interactive;self.window.functionCanOwnFocus=true;self.web?.keyboardAllowed=true;self.window.makeFirstResponder(self.web)
-                self.status.stringValue="\(i.mnemonic) · Interactive · Escape → command; Escape in command → cancel"
+                self.presentInteractiveStatus(i)
                 self.updateBackControl();self.presentFunction()
                 if i.transitionToken=="root",let index=self.samples.firstIndex(where:{$0["generation"] as? String==i.id}) {
                     self.samples[index]["interactiveMs"]=(ProcessInfo.processInfo.systemUptime-i.started)*1000
@@ -887,6 +956,7 @@ final class Shell: NSObject, NSTextFieldDelegate, WKNavigationDelegate, NSMenuIt
     }
     func fail(_ message:String,_ i:Invocation) {
         guard active === i else{return}
+        cancelReadingFindHandoff()
         i.measurement?.finish("error");i.didFail(documentAlive:web != nil);clearCapture()
         window.functionCanOwnFocus=false;web?.keyboardAllowed=false;web?.isHidden=true
         overlay.stringValue="\(i.mnemonic) · ERROR\n\n\(message)";overlay.isHidden=false;updateBackControl()

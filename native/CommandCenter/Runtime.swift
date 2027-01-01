@@ -15,6 +15,11 @@ final class CommandCenterWindow: NSWindow {
     weak var functionArea: NSView?
     weak var activeFunctionView: NSView?
     var functionCanOwnFocus = false
+    var functionFocusLost:(()->Void)?
+    var functionHasFirstResponder:Bool {
+        guard let active=activeFunctionView,let view=firstResponder as? NSView else{return false}
+        return view === active || view.isDescendant(of:active)
+    }
     var selectionCompleted:(()->Void)?
     // REQ-SH-016: AppKit menu/Command-A selection may never emit DOM keydown.
     @objc func selectAllAndCopy(_ sender:Any?) {
@@ -25,7 +30,10 @@ final class CommandCenterWindow: NSWindow {
         if let view=responder as? NSView,let area=functionArea,view.isDescendant(of:area) {
             guard functionCanOwnFocus,let active=activeFunctionView,!active.isHidden,view.isDescendant(of:active) else{return false}
         }
-        return super.makeFirstResponder(responder)
+        let hadFunctionFocus=functionHasFirstResponder
+        let accepted=super.makeFirstResponder(responder)
+        if hadFunctionFocus && !functionHasFirstResponder{functionFocusLost?()}
+        return accepted
     }
 }
 

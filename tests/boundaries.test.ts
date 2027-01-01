@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 import { build } from 'esbuild';
 import { API_EPOCH, epochError } from '../packages/packs/src/runtime-contract.ts';
+import { runtimeImports } from '../packages/packs/src/runtime-build.ts';
 import { defineContract, operation } from '../packages/sdk/src/contracts.ts';
 import { z } from 'zod';
 import { inspectFunction } from '../scripts/check-function-boundaries.mjs';
@@ -31,24 +33,30 @@ test('function source guard allows query declarations but not query caches or co
 
 // Resolve the package's real public specifiers from within the SDK, even when a worktree
 // finds npm dependencies in a parent checkout. Bundle JSX for Node; no renderer is used.
-async function publicQueryExports() {
+async function publicSdkExports() {
   const result = await build({
     stdin: {
-      contents: `export * as sdk from '@command-center/sdk'; export * as queries from '@command-center/sdk/queries';`,
+      contents: `
+        export * as sdk from '@command-center/sdk';
+        export * as framework from '@command-center/sdk/framework';
+        export * as runtime from '@command-center/sdk/runtime';
+        export * as queries from '@command-center/sdk/queries';`,
       resolveDir: fileURLToPath(new URL('../packages/sdk/', import.meta.url)),
-      sourcefile: 'query-public-boundary.ts',
+      sourcefile: 'sdk-public-boundary.ts',
     },
     bundle: true, platform: 'node', format: 'esm', write: false,
   });
   return import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].text).toString('base64')) as Promise<{
     sdk: typeof import('../packages/sdk/src/index.ts');
+    framework: typeof import('../packages/sdk/src/framework.tsx');
+    runtime: typeof import('../packages/sdk/src/framework.tsx');
     queries: typeof import('../packages/sdk/src/queries.tsx');
   }>;
 }
 
 // REQ-QL-010: introducing framework controls must not replace the legacy query surface.
 test('epoch 1 adds public data queries while retaining the same legacy query exports', async () => {
-  const {sdk, queries} = await publicQueryExports();
+  const {sdk, queries} = await publicSdkExports();
   assert.equal(API_EPOCH, 1);
   assert.equal(epochError(1), undefined);
   for (const name of [
@@ -65,8 +73,22 @@ test('epoch 1 adds public data queries while retaining the same legacy query exp
   assert.equal(Object.hasOwn(queries, 'useOperationQuery'), false);
 });
 
+test('bundled reader controls are not in the public SDK or its framework and runtime aliases', async () => {
+  const {sdk, framework, runtime} = await publicSdkExports();
+  for (const [name, namespace] of Object.entries({sdk, framework, runtime})) {
+    assert.equal(Object.hasOwn(namespace, 'useReadingControls'), false, name);
+    assert.equal(Object.hasOwn(namespace, 'ReadingControlsContext'), false, name);
+  }
+  const require = createRequire(new URL('../packages/sdk/package.json', import.meta.url));
+  assert.throws(() => require.resolve('@command-center/sdk/reading-controls'), {code:'ERR_PACKAGE_PATH_NOT_EXPORTED'});
+  await assert.rejects(build({
+    stdin: {contents: `import '@command-center/runtime/builtin-reading';`},
+    bundle: true, write: false, logLevel: 'silent', plugins: [runtimeImports()],
+  }), /Unsupported host-provided module/);
+});
+
 test('public query declarations freeze metadata and reject invalid operation or page bounds', async () => {
-  const {queries: {defineQuery, text}} = await publicQueryExports();
+  const {queries: {defineQuery, text}} = await publicSdkExports();
   const contract = defineContract('QUERYTEST', {
     list: operation(z.strictObject({search: z.string()}), z.array(z.string())),
     save: operation(z.string(), z.boolean(), true),

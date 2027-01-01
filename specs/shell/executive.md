@@ -32,7 +32,10 @@ The shell owns command admission, invocation identity, buffered input, and visua
 | **REQ-SH-017:** Launch from a visible function toolbar | ✅ Complete | Catalog and overflow shortcuts launch fresh functions; the launcher is hidden while a function is active. |
 | **REQ-SH-018:** Keep function identity and browsing in a compact control row | Implemented | Packaged STRAG and SLOW exercise context and retained navigation; native geometry and pointer Back have separate AppKit coverage. |
 
-**Progress:** 15 of 17 active requirements complete; 1 deprecated requirement retained.
+| **REQ-SH-019:** Read and find within the current content | Partial | SLOW conformance covers hidden matches and native handoff; general reading and loading boundaries are not included. |
+| **REQ-SH-020:** Copy and save explicitly requested content | Partial | SLOW conformance covers exact Copy. Save is not included. |
+
+**Progress:** 15 of 19 active requirements complete; 1 deprecated requirement retained.
 
 Implementation evidence: [code, tests and measurement scope](../../verification/README.md).
 

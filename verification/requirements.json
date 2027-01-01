@@ -1759,6 +1759,38 @@
       ]
     },
     {
+      "id": "REQ-SH-019",
+      "title": "Read and find within the current content",
+      "feature": "shell",
+      "code": [
+        "functions/shared/reading-surface.tsx",
+        "functions/slow/ui.tsx",
+        "packages/sdk/src/framework.tsx",
+        "native/CommandCenter/ReadingFind.swift",
+        "native/CommandCenter/Shell.swift"
+      ],
+      "tests": [
+        "scripts/test-reading-surface-webkit.mjs",
+        "native/CommandCenterTests/ReadingFindTests.swift",
+        "native/CommandCenterTests/WebKitTests.swift"
+      ]
+    },
+    {
+      "id": "REQ-SH-020",
+      "title": "Copy and save explicitly requested content",
+      "feature": "shell",
+      "code": [
+        "functions/slow/ui.tsx",
+        "packages/sdk/src/framework.tsx",
+        "native/CommandCenter/ReadingFind.swift",
+        "native/CommandCenter/Shell.swift"
+      ],
+      "tests": [
+        "native/CommandCenterTests/ReadingFindTests.swift",
+        "native/CommandCenterTests/WebKitTests.swift"
+      ]
+    },
+    {
       "id": "REQ-PK-011",
       "title": "Adopt compatible host runtime updates automatically",
       "feature": "function-packs",

@@ -195,3 +195,23 @@ WHILE a function is loading or failed, THE SYSTEM SHALL retain its mnemonic and 
 WHEN the current screen opts into native Refresh, THE SYSTEM SHALL show Refresh in this row and route View → Refresh Screen (⌘R) to the same action without changing focus. The action SHALL be enabled only for the current interactive entry with eligible mounted reads. Busy reads or a pending, invalid or composing query draft SHALL disable the action. A click or shortcut SHALL NOT queue work for a later entry or input. Screens that do not opt in retain their existing actions.
 
 **Rationale:** Operators can identify the current function and screen without losing access to Back or sibling navigation when scrolling.
+
+---
+
+### REQ-SH-019: Read and find within the current content
+
+**Current scope:** the bundled `SLOW 0 PORTALS` conformance screen. The contract does not yet extend to every interactive entry, function-declared loading boundaries, or same-document fragment links.
+
+WHEN the current interactive entry offers the shared reader, the operator SHALL be able to open Find from its toolbar or with ⌘F from function or command focus without changing either draft. Text typed during a successful focus handoff SHALL reach Find in order, never a previous editor or a different entry. A handoff that expires or loses ownership SHALL discard its pending keys. If the key buffer fills, discard the batch and ask the operator to retype rather than entering a partial query.
+
+Find SHALL count and traverse literal matches across inline formatting in rendered reading content, excluding editable controls. A match inside a closed disclosure SHALL count without opening it or painting the hidden text. Activating that match SHALL reveal it. Dismissing Find SHALL undo its temporary disclosure changes, preserve deliberate disclosure changes, and restore usable focus. Escape SHALL close Find before using the ordinary shell Escape action. If the reply is still pending as the operator returns to command, Escape, command edits, and Return SHALL reach the shell in order. A command launch SHALL end replay. If this buffer fills, keep the Escape actions but ask the operator to retype instead of replaying a partial command. If results are capped, Find SHALL say so and still let the operator visit every counted match.
+
+**Rationale:** Find should work across a reading view without sacrificing unsent work or requiring the operator to open every disclosure.
+
+### REQ-SH-020: Copy and save explicitly requested content
+
+**Current scope:** explicit Copy in `SLOW 0 PORTALS`. Save and general export controls are not implemented here.
+
+WHEN the operator activates Copy from that interactive entry, THE SYSTEM SHALL copy the exact advertised plain text independently of selection or drafts, including Unicode and line breaks. Copy SHALL reject empty or over-2-MiB UTF-8 text and requests from entries that no longer own input, and SHALL show success or failure without using a worker or replacing the function.
+
+**Rationale:** An operator needs to extract exact content through a predictable action that does not change the view.

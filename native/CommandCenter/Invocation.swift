@@ -1,4 +1,19 @@
+import CoreFoundation
 import Foundation
+
+struct ReadingFindState: Equatable {
+    var available=false
+    var open=false
+
+    init() {}
+
+    init?(_ message:[String:Any]) {
+        guard let available=message["available"] as? NSNumber,CFGetTypeID(available)==CFBooleanGetTypeID(),
+              let open=message["open"] as? NSNumber,CFGetTypeID(open)==CFBooleanGetTypeID(),
+              available.boolValue || !open.boolValue else{return nil}
+        self.available=available.boolValue;self.open=open.boolValue
+    }
+}
 
 // REQ-SH-004/005/007/008/011/014: state has one authority and focus-dependent cancellation.
 struct PendingText: Equatable {
@@ -44,6 +59,7 @@ final class Invocation {
     var apiEpoch:Int?
     var runtimeFingerprint:String?
     let supportsRetainedNavigation:Bool
+    let supportsReadingControls:Bool
     var measurement:TransitionMeasurement?
     var phase = Phase.resolving
     var ownsInput = true
@@ -55,6 +71,8 @@ final class Invocation {
     private var entryContexts=[String:String]()
     var entryContext:String {entryContexts[entryID] ?? ""}
     func setEntryContext(_ context:String) {entryContexts[entryID]=context}
+    var readingFindState=ReadingFindState()
+
     private(set) var refreshState=ScreenRefreshState()
     private(set) var latestRefreshRequestToken=0
     var canRefresh:Bool {allowsMutation && refreshState.requestToken != nil}
@@ -78,8 +96,14 @@ final class Invocation {
     var entryID: String { entryStack.last! }
     var entryDepth: Int { entryStack.count }
     var transition: EntryTransition { EntryTransition(generation:id,entry:entryID,token:transitionToken) }
-    init(_ mnemonic: String, _ tail: String, commandText:String? = nil,started:Double=ProcessInfo.processInfo.systemUptime,commands:[FunctionCatalog.Command]=[],supportsRetainedNavigation:Bool=false) { self.contracts=Dictionary(uniqueKeysWithValues:commands.map{($0.mnemonic,$0)}); self.mnemonic = mnemonic; self.tail = tail;self.started=started;self.commandText=commandText ?? (mnemonic + (tail.isEmpty ? "" : " " + tail));self.supportsRetainedNavigation=supportsRetainedNavigation }
-    func retire() { measurement?.finish("canceled");phase = .retired; ownsInput = false; pending = PendingText();navigationHandshake=nil;refreshState=ScreenRefreshState() }
+    init(_ mnemonic: String, _ tail: String, commandText:String? = nil,started:Double=ProcessInfo.processInfo.systemUptime,commands:[FunctionCatalog.Command]=[],supportsRetainedNavigation:Bool=false,supportsReadingControls:Bool=false) {
+        self.contracts=Dictionary(uniqueKeysWithValues:commands.map{($0.mnemonic,$0)})
+        self.mnemonic=mnemonic;self.tail=tail;self.started=started
+        self.commandText=commandText ?? (mnemonic + (tail.isEmpty ? "" : " " + tail))
+        self.supportsRetainedNavigation=supportsRetainedNavigation
+        self.supportsReadingControls=supportsReadingControls
+    }
+    func retire() { measurement?.finish("canceled");phase = .retired; ownsInput = false; pending = PendingText();navigationHandshake=nil;refreshState=ScreenRefreshState();readingFindState=ReadingFindState() }
     var allowsMutation: Bool { phase == .interactive && ownsInput && navigationHandshake == nil }
     var canCaptureInput: Bool {
         guard ownsInput else{return false}
@@ -118,6 +142,7 @@ final class Invocation {
     }
     func didFail(documentAlive:Bool) {
         phase = .error;inFlight=false;viewReady=false;focused=false;pending=PendingText()
+        readingFindState=ReadingFindState()
         refreshState=ScreenRefreshState()
         // A live child can fail between native requesting Back and receiving the
         // SDK's Back admission message. The pop still belongs to that request.
@@ -125,6 +150,7 @@ final class Invocation {
     }
     private func prepareTransition(_ token:String) {
         transitionToken=token
+        readingFindState=ReadingFindState()
         refreshState=ScreenRefreshState()
         phase = .resolving;viewReady=false;inFlight=false;focused=false;pending=PendingText();navigationHandshake=nil
     }

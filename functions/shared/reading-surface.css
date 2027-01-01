@@ -1,0 +1,17 @@
+[data-reading-surface] > .cc-reading-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  background: #090b0e;
+  border-bottom: 1px solid #39424e;
+}
+[data-reading-surface] [data-reading-find-input] { width: min(36vw, 24rem); }
+[data-reading-content]::highlight(cc-find),
+[data-reading-content] ::highlight(cc-find) { background: #f4d582; color: #090b0e; }
+[data-reading-content]::highlight(cc-find-current),
+[data-reading-content] ::highlight(cc-find-current) { background: #7be4ff; color: #090b0e; }
