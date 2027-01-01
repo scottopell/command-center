@@ -158,10 +158,17 @@ import WebKit
         XCTAssertFalse(shell.commandFocused)
         XCTAssertTrue(clipboardWrites.isEmpty,"Find cannot write to the clipboard")
 
-        try await assertJS("const copy = document.querySelector('[data-reading-copy-status]').previousElementSibling; copy.focus(); document.hasFocus() && document.activeElement === copy",true)
+        let copyStatus="document.querySelector('[data-reading-copy-status]')",copy="\(copyStatus).previousElementSibling"
+        try await assertJS("\(copy).focus(); document.hasFocus() && document.activeElement === \(copy)",true)
         try key(" ",code:49)
-        try await waitJS("document.querySelector('[data-reading-copy-status]').textContent === 'Copied.'",context:"after keyboard Copy")
-        XCTAssertEqual(clipboardWrites,["echo exact fixture Ω\n日本語 🧪\n"])
+        try await waitJS("\(copyStatus).textContent === 'Copied.'",context:"after keyboard Copy")
+        let text="echo exact fixture Ω\n日本語 🧪\n"
+        XCTAssertEqual(clipboardWrites,[text])
+
+        // A script cannot reuse the preceding real gesture to invoke Copy again.
+        _ = try await js("\(copy).click();true")
+        try await waitJS("\(copyStatus).textContent.startsWith('Copy with a fresh click')",context:"after scripted Copy")
+        XCTAssertEqual(clipboardWrites,[text])
         try await assertJS("\(draft).value",functionDraft)
     }
     func testReadingMessagesRequireTheNativeGrantAndAnAvailableReader() async throws {

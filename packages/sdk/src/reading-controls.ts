@@ -12,7 +12,7 @@ export type ReadingController={
 export type ReadingControls={
   bind(controller:ReadingController):()=>void;
   stateChanged():void;
-  copyText(text:string):Promise<void>;
+  copyText(text:string,activation:MouseEvent):Promise<void>;
 };
 export const ReadingControlsContext=createContext<ReadingControls|null>(null);
 export function useReadingControls():ReadingControls{

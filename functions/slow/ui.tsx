@@ -19,9 +19,9 @@ function SlowPortals(){
   const [copyStatus,setCopyStatus]=useState('');
   return <div className="function"><FunctionHeader context="Content portals"/><main>
     <label>Draft<textarea data-initial-focus name="draft" rows={2}/></label>
-    <p><button type="button" onClick={()=>{
+    <p><button type="button" onClick={event=>{
       setCopyStatus('');
-      void copyText(portalCopyText).then(()=>setCopyStatus('Copied.'),error=>setCopyStatus(error instanceof Error?error.message:'Copy failed.'));
+      void copyText(portalCopyText,event.nativeEvent).then(()=>setCopyStatus('Copied.'),error=>setCopyStatus(error instanceof Error?error.message:'Copy failed.'));
     }}>Copy</button> <span role="status" data-reading-copy-status>{copyStatus}</span></p>
     <ReadingSurface>
       <p>Visible reading fixture.</p>

@@ -233,9 +233,11 @@ export function mount<P>(definition:FunctionDefinition<P>,tail:string) {
           return ()=>{if(readers.get(scope)===controller){readers.delete(scope);stateChanged();}};
         },
         stateChanged,
-        copyText:text=>new Promise<void>((resolve,reject)=>{
+        copyText:(text,activation)=>new Promise<void>((resolve,reject)=>{
           if(!nativeReading||!window.webkit?.messageHandlers.commandCenter){reject(new AppError('unavailable','Copy requires a newer CommandCenter app.'));return;}
-          if(!canAct()||!navigator.userActivation?.isActive){reject(new AppError('not_ready','Copy with a fresh click or key press in the active function.'));return;}
+          // Use this trusted button activation, not a page-wide gesture that
+          // could belong to another control or be absent for keyboard clicks.
+          if(!canAct()||activation.type!=='click'||!activation.isTrusted){reject(new AppError('not_ready','Copy with a fresh click or key press in the active function.'));return;}
           if(!text||new TextEncoder().encode(text).length>2*1024*1024){reject(new AppError('invalid_text','Copy requires 1 byte to 2 MiB of text.'));return;}
           const requestId=++sequence;
           const timer=setTimeout(()=>{if(pending.delete(requestId))reject(new AppError('unavailable','The app did not respond to Copy.'));},2000);
