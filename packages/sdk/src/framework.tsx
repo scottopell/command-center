@@ -8,6 +8,7 @@ import { EntryPresentationContext, MountedReads, invalidateAfterCommit, type Ent
 import { functionTarget } from './function-navigation.ts';
 import { capturePosition, restorePosition, type ReturnPosition } from './viewport.ts';
 import {snapshotSequence,adjacent,type SequenceInput,type SiblingSequence} from './sequence.ts';
+import {ReadingControlsContext,type ReadingController,type ReadingControls} from './reading-controls.ts';
 
 export interface Client extends ReadClient { openExternal(url:string):Promise<void>; openBrowser(url:string):Promise<void> }
 export interface CommandContext {tail:string}
@@ -80,9 +81,11 @@ interface Host {
   admitEntry(entryId:string):void;back():boolean;step(direction:-1|1):void;selectAllDisplay(entryId:string):void;diagnostics():unknown;
   cover():void;reveal(token:string):void;refuseEntry(message:string):void;ownerCommitted():void;
   refresh(entryId:string,transitionToken:string,requestToken:number):boolean;
+  readingFind(entryId:string,transitionToken:string,action:'open'|'next'|'previous'|'dismiss'|'cancelOpen',request?:string):boolean;
 }
 declare global {interface Window {webkit?:{messageHandlers:{commandCenter:{postMessage(message:unknown):void}}};commandCenterHost:Host}}
 type Presentation=EntryPresentation&{
+  reading:ReadingControls;
   functions:FunctionNavigation;openExternal:Client['openExternal'];openBrowser:Client['openBrowser'];
   showSourceMenu:(url:string,x:number,y:number)=>boolean;
   publishContext:(context:string)=>()=>void;
@@ -101,6 +104,8 @@ export function mount<P>(definition:FunctionDefinition<P>,tail:string) {
   const retainedNavigation=capabilities.get('retainedNavigation')==='1';
   const browserLinksAdvertised=capabilities.get('openBrowser')==='1';
   const nativeSourceMenu=capabilities.get('sourceMenu')==='1';
+  const nativeReading=capabilities.get('readingControls')==='1';
+  const readers=new WeakMap<Presentation,ReadingController>();
   const nativeRefresh=definition.refresh==='mounted-reads'&&capabilities.get('screenRefresh')==='1';
   let disposed=false,covered=false,interactive=false,sequence=0,entrySequence=0,transitionSequence=0,revision=0;
   let sourceGesture:object|null=null;
@@ -216,7 +221,28 @@ export function mount<P>(definition:FunctionDefinition<P>,tail:string) {
     });
     let contextOwner:symbol|undefined;
     const sendContext=(context:string)=>send({kind:'chrome',entryId:id,transitionToken:current()!.transitionToken,context});
+    const stateChanged=()=>{
+      if(!nativeReading||!isCurrent())return;
+      const reader=readers.get(scope),open=reader?.isOpen()??false;
+      send({kind:'readingState',entryId:id,transitionToken:current()!.transitionToken,available:!!reader,open});
+    };
     const scope:Presentation={isCurrent,canAct,
+      reading:{
+        bind:controller=>{
+          readers.set(scope,controller);stateChanged();
+          return ()=>{if(readers.get(scope)===controller){readers.delete(scope);stateChanged();}};
+        },
+        stateChanged,
+        copyText:text=>new Promise<void>((resolve,reject)=>{
+          if(!nativeReading||!window.webkit?.messageHandlers.commandCenter){reject(new AppError('unavailable','Copy requires a newer CommandCenter app.'));return;}
+          if(!canAct()||!navigator.userActivation?.isActive){reject(new AppError('not_ready','Copy with a fresh click or key press in the active function.'));return;}
+          if(!text||new TextEncoder().encode(text).length>2*1024*1024){reject(new AppError('invalid_text','Copy requires 1 byte to 2 MiB of text.'));return;}
+          const requestId=++sequence;
+          const timer=setTimeout(()=>{if(pending.delete(requestId))reject(new AppError('unavailable','The app did not respond to Copy.'));},2000);
+          pending.set(requestId,{resolve,reject,cleanup:()=>clearTimeout(timer)});
+          send({kind:'copyReadingText',id:requestId,entryId:id,transitionToken:current()!.transitionToken,text});
+        }),
+      },
       publishContext:context=>{
         if(!isCurrent())return ()=>{};
         const owner=contextOwner=Symbol();sendContext(context);
@@ -324,7 +350,9 @@ export function mount<P>(definition:FunctionDefinition<P>,tail:string) {
       return <Activity key={entry.id} mode={shown?'visible':'hidden'}>
         <PresentationContext.Provider value={scope}>
           <EntryPresentationContext.Provider value={scope}>
-            <EntryQueryProvider entryId={entry.id} onQueryCommit={scope.onQueryCommit}><EntryHost entry={entry} shown={shown}/></EntryQueryProvider>
+            <ReadingControlsContext.Provider value={scope.reading}>
+              <EntryQueryProvider entryId={entry.id} onQueryCommit={scope.onQueryCommit}><EntryHost entry={entry} shown={shown}/></EntryQueryProvider>
+            </ReadingControlsContext.Provider>
           </EntryPresentationContext.Provider>
         </PresentationContext.Provider>
       </Activity>;
@@ -354,6 +382,23 @@ export function mount<P>(definition:FunctionDefinition<P>,tail:string) {
     return entry;
   }
   window.commandCenterHost={
+    readingFind(entryId,transitionToken,action,request){
+      const entry=current();
+      if(!nativeReading||!entry||entry.id!==entryId||!visible(entry)||entry.transitionToken!==transitionToken)return false;
+      const scope=entry.presentation,reader=readers.get(scope);
+      if(!reader)return false;
+      if(action==='cancelOpen')return !!request&&flushSync(()=>reader.cancelOpen(request));
+      if(!owned(entryId))return false;
+      if(action==='next'||action==='previous')return reader.next(action==='next'?1:-1);
+      if(action==='dismiss')return flushSync(()=>reader.dismiss());
+      if(action!=='open')return false;
+      const wasOpen=reader.isOpen();
+      if(!flushSync(()=>reader.open(request)))return false;
+      if(readers.get(scope)===reader&&reader.hasFocus())return true;
+      // A failed refocus may not close a Find that was already open.
+      if(!wasOpen)flushSync(()=>reader.dismiss(false));
+      return false;
+    },
     refresh(entryId,transitionToken,requestToken){
       const entry=current(),grant=refreshGrant;
       if(!entry||!owned(entryId)||entry.transitionToken!==transitionToken||grant?.entry!==entry||grant.requestToken!==requestToken)return false;
@@ -397,7 +442,7 @@ export function mount<P>(definition:FunctionDefinition<P>,tail:string) {
       // A command-focus resume can arrive before a refusal. Ownership is still gated by pendingNavigation.
       interactive=true;entry.phase='interactive';entry.interactiveAt=performance.now();entry.restoring=false;publishSiblings();render();
     },
-    pause(){interactive=false;clearGestures();revokeRefresh();},
+    pause(){interactive=false;clearGestures();revokeRefresh();const entry=current();if(entry)readers.get(entry.presentation)?.dismiss();},
     admitEntry(entryId){
       const transition=pendingNavigation;if(disposed||covered||!transition||transition.intent==='function')return;
       if(('next' in transition?transition.next.id:transition.entryId)!==entryId)return;

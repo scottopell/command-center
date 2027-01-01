@@ -1,9 +1,9 @@
 {
-  "generatedAt": "2026-12-24T10:10:31.446Z",
+  "generatedAt": "2027-01-01T01:48:39.766Z",
   "scope": "Specification structure and Allium analysis; application runtime evidence is maintained separately",
   "featureCount": 10,
-  "requirementCount": 112,
-  "activeRequirementCount": 108,
+  "requirementCount": 114,
+  "activeRequirementCount": 110,
   "deprecatedRequirementCount": 4,
   "modelCount": 7,
   "adrCount": 24,

@@ -5,6 +5,20 @@ struct NativeResources {
     let catalog:FunctionCatalog
     let runtime:SDKRuntime
 
+    // A matching service catalog can select the reader, but WebKit only loads
+    // the app's own SLOW bytes with this grant.
+    func readingControlsDirectory(for target:FunctionCatalog.Command,dataDirectory:URL) -> URL? {
+        guard target.mnemonic=="SLOW",target.packId=="cc.system",target.id=="slow",
+              let bundled=catalog.commands.first(where:{$0.mnemonic=="SLOW" && $0.packId=="cc.system" && $0.id=="slow"}),
+              let revision=bundled.revision,target.revision==revision,target.apiEpoch==bundled.apiEpoch else{return nil}
+        let root=directory.resolvingSymlinksInPath().path
+        let trusted=bundled.directory(in:directory).resolvingSymlinksInPath()
+        let requested=target.directory(in:directory).resolvingSymlinksInPath().path
+        let serviceCopy=dataDirectory.appendingPathComponent("service/functions/slow/web").resolvingSymlinksInPath().path
+        guard trusted.path.hasPrefix(root+"/"),requested==trusted.path || requested==serviceCopy else{return nil}
+        return trusted
+    }
+
     #if !RETAINED_NAVIGATION_PROBE
     static let application:NativeResources = {
         NativeResources(directory:Bundle.main.resourceURL!,catalog:.current,runtime:.bundled)
